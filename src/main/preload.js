@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BEAM
+// The only bridge between the UI and the main process. The UI has no Node access.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const call = channel => (...args) => ipcRenderer.invoke(channel, ...args);
+
+contextBridge.exposeInMainWorld('beam', {
+  appInfo: call('app:info'),
+  hardware: call('hw:detect'),
+  redetect: call('hw:redetect'),
+  telemetry: call('hw:telemetry'),
+  getConfig: call('config:get'),
+  setConfig: call('config:set'),
+  secretStatus: call('secret:status'),
+  setGeminiKey: call('secret:setGemini'),
+  clearGeminiKey: call('secret:clearGemini'),
+  networkLog: call('net:log'),
+  openDataFolder: call('app:openData'),
+});

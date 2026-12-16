@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BEAM
+//
+// API keys (only the user's own Gemini key today) are encrypted with Electron safeStorage,
+// which on Windows uses DPAPI: only this Windows user account can decrypt them.
+// Keys never go to the UI process; the UI only learns whether a key is stored.
+// BEAM Miner never asks for seed phrases, private keys or exchange logins, and has no field for them.
+
+const fs = require('node:fs');
+
+// ponytail: uses the sync safeStorage API, which Electron 45 marks deprecated; move to the async API before it is removed.
+const KEY_PATTERN = /^[A-Za-z0-9_\-]{20,200}$/;
+
+function createStore(file, safeStorage) {
+  const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+  const write = data => { fs.writeFileSync(`${file}.tmp`, JSON.stringify(data)); fs.renameSync(`${file}.tmp`, file); };
+
+  return {
+    has: name => Boolean(read()[name]),
+    set(name, value) {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows encryption (DPAPI) is unavailable; key not saved.');
+      const v = String(value).trim();
+      if (!KEY_PATTERN.test(v)) throw new Error('That does not look like an API key (letters, digits, - and _ only).');
+      write({ ...read(), [name]: safeStorage.encryptString(v).toString('base64') });
+    },
+    /** Main process only (used by the Gemini client in Phase 4). */
+    get(name) {
+      const enc = read()[name];
+      return enc ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : null;
+    },
+    clear(name) { const d = read(); delete d[name]; write(d); },
+  };
+}
+
+module.exports = { createStore, KEY_PATTERN };

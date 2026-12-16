@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BEAM
+// UI logic. Runs sandboxed; talks to the main process only through window.beam (preload.js).
+// All dynamic text goes through textContent, never innerHTML.
+'use strict';
+
+const $ = s => document.querySelector(s);
+function el(tag, props = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v; else n.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) n.append(c);
+  return n;
+}
+const GB = 1024 ** 3;
+const fmtGB = b => `${(b / GB).toFixed(1)} GB`;
+const fmt = (v, unit, d = 0) => (v == null ? '—' : `${v.toFixed(d)}${unit}`);
+
+// ---------- Navigation ----------
+const ICON = {
+  dashboard: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  mining: 'M14 4l6 6-3 3-6-6zM11 7L3 15v6h6l8-8',
+  profit: 'M3 20h18M6 16v-5M11 16V8M16 16v-3M21 4l-6 6-4-3-8 7',
+  intel: 'M12 3a6 6 0 0 0-3 11v3h6v-3a6 6 0 0 0-3-11zM9 21h6',
+  hardware: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
+  wallets: 'M3 7h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3zM3 7l12-4v4M16 13h2',
+  analytics: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
+  transparency: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM9 12l2 2 4-4',
+  settings: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2L10 3 7 4l.5 2L6 7.5 4 7 3 10l2 1v2l-2 1 1 3 2-.5L7.5 18 7 20l3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3-2-1z',
+};
+
+const PLANNED = {
+  mining: { phase: 2, title: 'Mining', intro: 'Start, stop, pause and resume mining with engines you can inspect.', items: [
+    'XMRig for CPU (RandomX, GhostRider), downloaded only from the official GitHub release and verified against the signed SHA256SUMS',
+    'GPU engines for NVIDIA and AMD, after licence, fee and security review',
+    'Pool setup with fees shown before you start, plus failover pools',
+    'Automatic restart after crashes, and pausing above your temperature limits',
+    'A short benchmark that confirms each algorithm really works on your hardware'] },
+  profit: { phase: 3, title: 'Profitability', intro: 'Compares real net returns, not advertised gross revenue.', items: [
+    'Price, difficulty, network hashrate and block reward, each shown with its source and timestamp',
+    'Your measured hashrate and power draw, electricity cost, pool and conversion fees, payout minimums',
+    'Optional automatic switching with a minimum run time and a switching threshold, so it does not flip over tiny differences',
+    'Estimated, pending, confirmed and received amounts always kept separate'] },
+  intel: { phase: 4, title: 'BEAM Intelligence', intro: 'An optional Gemini assistant that uses your own API key.', items: [
+    'Ask why earnings changed, how to improve hashrate, or which coin suits your GPU',
+    'It only reads your mining stats if you allow it in Settings',
+    'Its suggestions are checked against your limits and need your approval; it cannot run commands',
+    'Usage meter, caching, and a clear message when the free quota runs out'] },
+  wallets: { phase: 5, title: 'Wallets & Payouts', intro: 'Receiving addresses only. Never seed phrases, private keys, or exchange logins.', items: [
+    'Saved addresses per coin and network, checked for format and network match',
+    'A Robinhood BTC deposit address as a BTC payout destination, where the pool supports BTC payouts',
+    'Pool balances and incoming payments tracked from public data',
+    'Conversion only through pools that actually offer it, with every fee shown, and always optional'] },
+  analytics: { phase: 6, title: 'Analytics', intro: 'History of what your hardware actually did.', items: [
+    'Hashrate, temperature and power charts over time',
+    'Earnings history split into estimated, confirmed and received',
+    'Schedules, gaming mode and notifications'] },
+};
+
+const NAV = [
+  ['Overview', [['dashboard', 'Dashboard'], ['mining', 'Mining'], ['profit', 'Profitability'], ['intel', 'Intelligence']]],
+  ['Machine', [['hardware', 'Hardware'], ['wallets', 'Wallets'], ['analytics', 'Analytics']]],
+  ['Trust', [['transparency', 'Transparency'], ['settings', 'Settings']]],
+];
+
+function svgIcon(d) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const s = document.createElementNS(ns, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '1.7'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('stroke-linecap', 'round');
+  const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.append(p);
+  return s;
+}
+
+function buildNav() {
+  const nav = $('#nav');
+  for (const [group, items] of NAV) {
+    nav.append(el('div', { class: 'nav-group', text: group }));
+    for (const [id, label] of items) {
+      nav.append(el('a', { class: 'nav-item', href: `#${id}`, 'data-page': id }, svgIcon(ICON[id]), el('span', { text: label }),
+        PLANNED[id] ? el('span', { class: 'badge', text: `Phase ${PLANNED[id].phase}` }) : null));
+    }
+  }
+}
+
+function showPage() {
+  const id = location.hash.slice(1) || 'dashboard';
+  document.querySelectorAll('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.page === id));
+  document.querySelectorAll('.page').forEach(p => { p.hidden = true; });
+  const label = NAV.flatMap(g => g[1]).find(([k]) => k === id)?.[1] ?? 'Dashboard';
+  $('#page-title').textContent = label;
+  if (PLANNED[id]) {
+    const p = PLANNED[id];
+    const page = $('#page-planned');
+    page.replaceChildren(el('div', { class: 'card planned-hero' },
+      el('span', { class: 'tag plain', text: `Not built yet · Phase ${p.phase}` }),
+      el('h2', { text: p.title }), el('p', { class: 'muted', text: p.intro }),
+      el('ul', { class: 'planned-list' }, ...p.items.map(t => el('li', { text: t })))),
+      el('p', { class: 'muted small', text: 'This page shows the plan only. Nothing here works yet, and the app does not pretend otherwise.' }));
+    page.hidden = false;
+  } else {
+    ($(`#page-${id}`) ?? $('#page-dashboard')).hidden = false;
+    if (id === 'transparency') renderNetwork();
+  }
+}
+
+// ---------- Hardware ----------
+let HW = null;
+
+function kv(target, rows) {
+  target.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v ?? '—' })]));
+}
+
+function renderHardware(data) {
+  HW = data;
+  const { hw, capabilities, recommendations, recommendedLimits } = data;
+  $('#hw-detected-at').textContent = `Detected ${new Date(hw.detectedAt).toLocaleString()} · read locally, nothing sent`;
+  kv($('#hw-cpu'), [
+    ['Model', hw.cpu.brand], ['Cores / threads', `${hw.cpu.cores} / ${hw.cpu.threads}`],
+    ['Base clock', hw.cpu.baseGHz ? `${hw.cpu.baseGHz} GHz` : null],
+    ['L3 cache', hw.cpu.cacheL3Bytes ? `${Math.round(hw.cpu.cacheL3Bytes / 1048576)} MB` : null],
+    ['Hardware AES', hw.cpu.aes === true ? 'Yes' : hw.cpu.aes === false ? 'No' : 'Not reported by Windows'],
+    ['Temperature sensor', hw.cpu.tempAvailable ? 'Available' : 'Not readable without a sensor driver'],
+  ]);
+  kv($('#hw-sys'), [
+    ['Operating system', `${hw.os.distro} (${hw.os.release})`], ['Architecture', hw.os.arch],
+    ['Installed RAM', fmtGB(hw.memory.total)], ['GPUs found', String(hw.gpus.length)],
+    ['Recommended CPU threads', String(recommendedLimits.cpuThreads)],
+  ]);
+
+  const gpuBox = $('#hw-gpus');
+  if (!hw.gpus.length) gpuBox.replaceChildren(el('p', { class: 'muted', text: 'No dedicated GPU found. CPU mining still works.' }));
+  else gpuBox.replaceChildren(...hw.gpus.map(g => el('div', { class: 'gpu', id: `gpu-${g.index}` },
+    el('div', { class: 'gpu-head' }, el('span', { text: g.name }), el('span', { class: 'tag plain', text: g.vendor.toUpperCase() })),
+    el('dl', { class: 'kv' }, el('dt', { text: 'VRAM' }), el('dd', { text: g.vramMB ? `${(g.vramMB / 1024).toFixed(1)} GB` : 'Unknown' }),
+      el('dt', { text: 'Driver' }), el('dd', { text: g.driver ?? '—' }),
+      el('dt', { text: 'Live telemetry' }), el('dd', { text: g.telemetry })),
+    g.telemetry === 'nvidia-smi' ? el('div', { class: 'meters' },
+      ...[['util', 'Load'], ['temp', 'Temperature'], ['power', 'Power'], ['vram', 'VRAM used']].map(([k, l]) =>
+        el('div', { class: 'meter' }, el('div', { class: 'label', text: l }), el('div', { class: 'num', 'data-m': k, text: '—' }),
+          el('div', { class: 'bar' }, el('div', { class: 'fill', 'data-f': k }))))) : null)));
+
+  const tbody = $('#hw-caps tbody');
+  tbody.replaceChildren(...capabilities.map(c => el('tr', {},
+    el('td', { text: c.name }), el('td', { text: c.coins.join(', ') }),
+    el('td', {}, el('div', { text: c.device }), el('div', { class: 'sub', text: c.deviceName })),
+    el('td', {}, el('span', { class: `tag ${c.status}`, text: c.status })),
+    el('td', { class: 'muted', text: c.reasons.join(' ') }),
+    el('td', { class: 'muted', text: c.engine }))));
+
+  const recs = recommendations.map(t => el('li', { text: t }));
+  $('#dash-recs').replaceChildren(...recs);
+  $('#welcome-recs').replaceChildren(...recommendations.map(t => el('li', { text: t })));
+  $('#threads-hint').textContent = `Recommended for this PC: ${recommendedLimits.cpuThreads}. Leave empty to use it.`;
+  const g0 = hw.gpus.find(g => g.telemetry === 'nvidia-smi');
+  $('#d-gpu-label').textContent = g0 ? g0.name.replace(/^NVIDIA\s+/i, '') : 'GPU';
+}
+
+// ---------- Live telemetry ----------
+const HIST = 90;
+const history = { cpu: [], mem: [], gpu: [] };
+const push = (a, v) => { a.push(v); if (a.length > HIST) a.shift(); };
+
+function spark(canvas, values, color) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.strokeStyle = '#222c39'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, h - 0.5); ctx.lineTo(w, h - 0.5); ctx.stroke();
+  const pts = values.map((v, i) => [w - (values.length - 1 - i) * (w / (HIST - 1)), h - 2 - (Math.min(100, v ?? 0) / 100) * (h - 4)]);
+  if (pts.length < 2) return;
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, `${color}55`); grad.addColorStop(1, `${color}00`);
+  ctx.beginPath(); ctx.moveTo(pts[0][0], h);
+  pts.forEach(([x, y]) => ctx.lineTo(x, y));
+  ctx.lineTo(pts.at(-1)[0], h); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+  ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke();
+}
+
+function setMeter(card, key, text, pct) {
+  const n = card.querySelector(`[data-m="${key}"]`); if (n) n.textContent = text;
+  const f = card.querySelector(`[data-f="${key}"]`);
+  if (f) { f.style.width = `${Math.max(0, Math.min(100, pct ?? 0))}%`; f.classList.toggle('hot', (pct ?? 0) > 85); }
+}
+
+async function tick() {
+  let t;
+  try { t = await window.beam.telemetry(); } catch { return; }
+  const memPct = (t.memory.used / t.memory.total) * 100;
+  push(history.cpu, t.cpu.loadPct); push(history.mem, memPct);
+  $('#d-cpu').textContent = fmt(t.cpu.loadPct, '%');
+  $('#d-cpu-sub').textContent = t.cpu.tempC != null ? `${t.cpu.tempC.toFixed(0)} °C` : 'Temperature not readable on this PC';
+  $('#d-mem').textContent = fmt(memPct, '%');
+  $('#d-mem-sub').textContent = `${fmtGB(t.memory.used)} used of ${fmtGB(t.memory.total)}`;
+
+  const g = t.nvidia[0];
+  if (g) {
+    push(history.gpu, g.utilPct);
+    $('#d-gpu').textContent = fmt(g.utilPct, '%');
+    $('#d-gpu-sub').textContent = [fmt(g.tempC, ' °C'), fmt(g.powerW, ' W'), g.fanPct != null ? `fan ${g.fanPct}%` : null].filter(Boolean).join(' · ');
+  } else {
+    $('#d-gpu').textContent = '—';
+    $('#d-gpu-sub').textContent = HW?.hw.gpus.length ? 'Live GPU data not available for this GPU yet' : 'No dedicated GPU';
+  }
+  for (const n of t.nvidia) {
+    const card = document.getElementById(`gpu-${n.index}`);
+    if (!card) continue;
+    setMeter(card, 'util', fmt(n.utilPct, '%'), n.utilPct);
+    setMeter(card, 'temp', fmt(n.tempC, ' °C'), n.tempC);
+    setMeter(card, 'power', n.powerW != null ? `${n.powerW.toFixed(0)} / ${n.powerLimitW?.toFixed(0) ?? '?'} W` : '—', n.powerLimitW ? (n.powerW / n.powerLimitW) * 100 : 0);
+    setMeter(card, 'vram', n.vramUsedMB != null ? `${(n.vramUsedMB / 1024).toFixed(1)} GB` : '—', n.vramTotalMB ? (n.vramUsedMB / n.vramTotalMB) * 100 : 0);
+  }
+  if (!$('#page-dashboard').hidden) {
+    spark($('#spark-cpu'), history.cpu, '#5b9dff');
+    spark($('#spark-mem'), history.mem, '#a78bfa');
+    spark($('#spark-gpu'), history.gpu, '#3ddc97');
+  }
+  const log = await window.beam.networkLog();
+  $('#net-count').textContent = log.length;
+  $('#net-pill .dot').className = `dot ${log.length ? 'dot-warn' : 'dot-ok'}`;
+}
+
+// ---------- Transparency ----------
+async function renderNetwork() {
+  const log = await window.beam.networkLog();
+  $('#net-empty').hidden = log.length > 0;
+  $('#net-table').hidden = log.length === 0;
+  $('#net-table tbody').replaceChildren(...log.slice().reverse().map(r => el('tr', {},
+    el('td', { text: new Date(r.at).toLocaleTimeString() }), el('td', { text: r.method }),
+    el('td', {}, el('code', { text: r.url })), el('td', {}, el('span', { class: 'tag unsupported', text: r.action })))));
+}
+
+// ---------- Settings ----------
+let CONFIG = null;
+
+function fillSettings() {
+  for (const input of $('#limits-form').elements) {
+    if (!input.name) continue;
+    const v = input.name.split('.').reduce((o, k) => o?.[k], CONFIG);
+    input.value = v ?? '';
+  }
+  document.querySelectorAll('[data-setting]').forEach(cb => {
+    cb.checked = Boolean(cb.dataset.setting.split('.').reduce((o, k) => o?.[k], CONFIG));
+  });
+}
+
+function flash(node, text, kind) {
+  node.textContent = text; node.className = `form-msg ${kind}`;
+  clearTimeout(node._t); node._t = setTimeout(() => { node.textContent = ''; }, 4000);
+}
+
+async function refreshKeyStatus() {
+  const s = await window.beam.secretStatus();
+  $('#key-status').replaceChildren(el('span', { class: `tag ${s.gemini ? 'supported' : 'plain'}`, text: s.gemini ? 'Key saved (encrypted)' : 'No key saved' }));
+  if (!s.encryptionAvailable) $('#key-status').append(' ', el('span', { class: 'tag unsupported', text: 'Windows encryption unavailable' }));
+}
+
+function wireSettings() {
+  $('#limits-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const patch = {};
+    for (const input of e.target.elements) {
+      if (!input.name) continue;
+      patch[input.name] = input.value === '' ? null : Number(input.value);
+    }
+    try { CONFIG = await window.beam.setConfig(patch); fillSettings(); flash($('#limits-msg'), 'Saved', 'ok'); }
+    catch (err) { flash($('#limits-msg'), String(err.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'err'); }
+  });
+  document.querySelectorAll('[data-setting]').forEach(cb => cb.addEventListener('change', async () => {
+    try { CONFIG = await window.beam.setConfig({ [cb.dataset.setting]: cb.checked }); }
+    catch { cb.checked = !cb.checked; }
+  }));
+  $('#key-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = e.target.elements.key;
+    try { await window.beam.setGeminiKey(input.value); input.value = ''; flash($('#key-msg'), 'Saved', 'ok'); }
+    catch (err) { flash($('#key-msg'), String(err.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'err'); }
+    refreshKeyStatus();
+  });
+  $('#key-clear').addEventListener('click', async () => { await window.beam.clearGeminiKey(); flash($('#key-msg'), 'Removed', 'ok'); refreshKeyStatus(); });
+}
+
+// ---------- Boot ----------
+async function boot() {
+  buildNav();
+  window.addEventListener('hashchange', showPage);
+  showPage();
+  wireSettings();
+
+  const info = await window.beam.appInfo();
+  $('#version').textContent = `v${info.version} · Phase 1 preview`;
+  kv($('#data-paths'), [['Settings file', info.configFile], ['Data folder', info.dataDir], ['Stored secrets', 'Gemini API key only, encrypted']]);
+  $('#open-data').addEventListener('click', () => window.beam.openDataFolder());
+
+  CONFIG = await window.beam.getConfig();
+  fillSettings();
+  refreshKeyStatus();
+
+  try {
+    renderHardware(await window.beam.hardware());
+  } catch (err) {
+    $('#hw-detected-at').textContent = `Hardware detection failed: ${err.message}. The rest of the app still works.`;
+  }
+  $('#redetect').addEventListener('click', async () => {
+    $('#hw-detected-at').textContent = 'Scanning…';
+    renderHardware(await window.beam.redetect());
+  });
+
+  if (!CONFIG.firstRunComplete) $('#welcome').hidden = false;
+  $('#welcome-done').addEventListener('click', async () => {
+    CONFIG = await window.beam.setConfig({ firstRunComplete: true });
+    $('#welcome').hidden = true;
+  });
+
+  tick();
+  setInterval(tick, 2000);
+}
+
+boot();

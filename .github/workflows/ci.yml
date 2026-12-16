@@ -1,0 +1,28 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run dist
+      - run: npm run checksums
+      - run: npm run sbom > dist/sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beam-miner-windows
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS.txt
+            dist/sbom.cdx.json

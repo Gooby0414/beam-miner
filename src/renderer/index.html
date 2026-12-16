@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later  Copyright (C) 2026 BEAM -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>BEAM Miner</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><path d="M6 26 L16 4 L26 26 Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M11 19 H21" stroke="currentColor" stroke-width="2.4"/></svg>
+      <div><div class="brand-name">BEAM Miner</div><div class="brand-sub" id="version">v—</div></div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="sidebar-foot">Your hardware. Your crypto.<br>Your control.</div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <h1 id="page-title">Dashboard</h1>
+      <div class="topbar-pills">
+        <a class="pill" href="#transparency" id="net-pill"><span class="dot dot-ok"></span><span id="net-count">0</span> external connections</a>
+        <span class="pill"><span class="dot dot-idle"></span>Not mining</span>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- DASHBOARD -->
+      <section id="page-dashboard" class="page">
+        <div class="card welcome" id="welcome" hidden>
+          <div>
+            <h2>Welcome to BEAM Miner</h2>
+            <p>We scanned this PC locally. Nothing was sent anywhere, and nothing will mine until you start it yourself.</p>
+            <ul id="welcome-recs" class="recs"></ul>
+          </div>
+          <button class="btn primary" id="welcome-done">Got it</button>
+        </div>
+
+        <div class="grid g4">
+          <div class="card stat"><div class="label">Mining</div><div class="value muted-v">Idle</div><div class="sub">Engines arrive in Phase 2</div></div>
+          <div class="card stat"><div class="label">Hashrate</div><div class="value muted-v">—</div><div class="sub">No engine running</div></div>
+          <div class="card stat"><div class="label">Estimated revenue</div><div class="value muted-v">—</div><div class="sub">Estimate, never money earned · Phase 3</div></div>
+          <div class="card stat"><div class="label">Confirmed rewards</div><div class="value muted-v">—</div><div class="sub">From pool APIs · Phase 5</div></div>
+        </div>
+
+        <div class="grid g3">
+          <div class="card live">
+            <div class="live-head"><span class="label">CPU load</span><span class="live-v" id="d-cpu">—</span></div>
+            <canvas id="spark-cpu" height="56"></canvas>
+            <div class="sub" id="d-cpu-sub">—</div>
+          </div>
+          <div class="card live">
+            <div class="live-head"><span class="label">Memory</span><span class="live-v" id="d-mem">—</span></div>
+            <canvas id="spark-mem" height="56"></canvas>
+            <div class="sub" id="d-mem-sub">—</div>
+          </div>
+          <div class="card live">
+            <div class="live-head"><span class="label" id="d-gpu-label">GPU</span><span class="live-v" id="d-gpu">—</span></div>
+            <canvas id="spark-gpu" height="56"></canvas>
+            <div class="sub" id="d-gpu-sub">—</div>
+          </div>
+        </div>
+
+        <div class="grid g2">
+          <div class="card">
+            <h3>Recommendations</h3>
+            <ul id="dash-recs" class="recs"></ul>
+          </div>
+          <div class="card">
+            <h3>Build status</h3>
+            <ul class="checklist">
+              <li class="done">Hardware detection and live monitoring</li>
+              <li class="done">Safe default limits and settings</li>
+              <li class="done">Encrypted API key storage (Windows DPAPI)</li>
+              <li class="done">Network lockdown with a visible connection log</li>
+              <li>Mining engines, verified downloads, pools: Phase 2</li>
+              <li>Profitability engine and auto-switching: Phase 3</li>
+              <li>BEAM Intelligence (Gemini): Phase 4</li>
+              <li>Wallets and payout tracking: Phase 5</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- HARDWARE -->
+      <section id="page-hardware" class="page" hidden>
+        <div class="row-between">
+          <p class="muted" id="hw-detected-at">Detecting…</p>
+          <button class="btn" id="redetect">Scan again</button>
+        </div>
+        <div class="grid g2">
+          <div class="card"><h3>Processor</h3><dl class="kv" id="hw-cpu"></dl></div>
+          <div class="card"><h3>System</h3><dl class="kv" id="hw-sys"></dl></div>
+        </div>
+        <div class="card"><h3>Graphics</h3><div id="hw-gpus"></div></div>
+        <div class="card">
+          <h3>Mining compatibility</h3>
+          <p class="muted small">Based on detected hardware. Each one will be confirmed by a real benchmark before it is offered (Phase 2).</p>
+          <table class="table" id="hw-caps"><thead><tr><th>Algorithm</th><th>Coins</th><th>Device</th><th>Status</th><th>Why</th><th>Engine</th></tr></thead><tbody></tbody></table>
+        </div>
+      </section>
+
+      <!-- TRANSPARENCY -->
+      <section id="page-transparency" class="page" hidden>
+        <div class="grid g3">
+          <div class="card stat"><div class="label">Developer mining fee</div><div class="value ok-v">0%</div><div class="sub">No BEAM wallet exists in the code</div></div>
+          <div class="card stat"><div class="label">Telemetry</div><div class="value ok-v">None</div><div class="sub">There is no telemetry code to turn on</div></div>
+          <div class="card stat"><div class="label">Remote access</div><div class="value ok-v">None</div><div class="sub">No listening ports, no remote commands</div></div>
+        </div>
+        <div class="card">
+          <div class="row-between"><h3>Network activity this session</h3><span class="muted small">Every request from the app window is checked here. Anything not local is blocked.</span></div>
+          <table class="table" id="net-table"><thead><tr><th>Time</th><th>Method</th><th>Address</th><th>Result</th></tr></thead><tbody></tbody></table>
+          <p class="muted small" id="net-empty">No external connections. This build does not contact any server.</p>
+        </div>
+        <div class="grid g2">
+          <div class="card">
+            <h3>Your data on this PC</h3>
+            <dl class="kv" id="data-paths"></dl>
+            <button class="btn" id="open-data">Open data folder</button>
+          </div>
+          <div class="card">
+            <h3>Third-party fees (disclosed before you mine)</h3>
+            <table class="table"><thead><tr><th>Component</th><th>Fee</th><th>Goes to</th></tr></thead><tbody>
+              <tr><td>BEAM Miner</td><td>0%</td><td>Nobody</td></tr>
+              <tr><td>XMRig official binaries</td><td>1% minimum</td><td>XMRig developers (built into their release)</td></tr>
+              <tr><td>Mining pools</td><td>Pool-specific</td><td>Shown per pool in Phase 2</td></tr>
+            </tbody></table>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Verify this release</h3>
+          <p class="muted">Source code, SHA-256 checksums and the build workflow will be published on GitHub. See <code>docs/TRANSPARENCY.md</code> for what is implemented today and what is still planned. Release signing is not set up yet.</p>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="page-settings" class="page" hidden>
+        <div class="grid g2">
+          <div class="card">
+            <h3>Resource limits</h3>
+            <p class="muted small">Used by mining engines from Phase 2. Mining pauses automatically above these temperatures.</p>
+            <form id="limits-form" class="form">
+              <label>CPU mining threads <input type="number" name="limits.cpuThreads" min="1" max="1024" placeholder="Recommended"><span class="hint" id="threads-hint"></span></label>
+              <label>Max CPU usage (%) <input type="number" name="limits.cpuMaxPercent" min="5" max="100" required></label>
+              <label>CPU temperature limit (°C) <input type="number" name="limits.cpuMaxTempC" min="50" max="100" required></label>
+              <label>GPU temperature limit (°C) <input type="number" name="limits.gpuMaxTempC" min="50" max="95" required></label>
+              <label>RAM kept free for other apps (MB) <input type="number" name="limits.reserveRamMB" min="0" max="1048576" required></label>
+              <div class="form-actions"><button class="btn primary" type="submit">Save limits</button><span class="form-msg" id="limits-msg"></span></div>
+            </form>
+          </div>
+          <div class="card">
+            <h3>Gemini API key (optional)</h3>
+            <p class="muted small">Powers BEAM Intelligence from Phase 4. Mining works without it. Use your own key from Google AI Studio. It is encrypted with Windows DPAPI and only this Windows account can read it.</p>
+            <div class="key-status" id="key-status">—</div>
+            <form id="key-form" class="form">
+              <label>API key <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>
+              <div class="form-actions"><button class="btn primary" type="submit">Save key</button><button class="btn danger" type="button" id="key-clear">Remove key</button><span class="form-msg" id="key-msg"></span></div>
+            </form>
+            <p class="muted small">BEAM Miner will never ask for seed phrases, private keys, or exchange passwords.</p>
+          </div>
+          <div class="card">
+            <h3>Startup and privacy</h3>
+            <label class="toggle"><input type="checkbox" data-setting="startup.launchOnLogin"><span>Open BEAM Miner when I sign in to Windows</span></label>
+            <p class="muted small">Opening the app never starts mining by itself.</p>
+            <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (Phase 4)</span></label>
+            <label class="toggle"><input type="checkbox" data-setting="notifications.enabled"><span>Notifications</span></label>
+            <label class="toggle disabled"><input type="checkbox" disabled><span>Telemetry: not available, BEAM Miner has none</span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLANNED (filled from app.js) -->
+      <section id="page-planned" class="page" hidden></section>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

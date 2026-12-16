@@ -1,0 +1,56 @@
+{
+  "name": "beam-miner",
+  "productName": "BEAM Miner",
+  "version": "0.1.0",
+  "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows. No developer fees, no telemetry.",
+  "main": "src/main/main.js",
+  "author": "BEAM",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis portable --publish never",
+    "checksums": "node scripts/checksums.js",
+    "sbom": "npm sbom --omit dev --sbom-format cyclonedx"
+  },
+  "dependencies": {
+    "systeminformation": "6.0.2"
+  },
+  "devDependencies": {
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "dev.beam.miner",
+    "productName": "BEAM Miner",
+    "copyright": "Copyright (C) 2026 BEAM",
+    "files": [
+      "src/**",
+      "package.json",
+      "LICENSE"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "BEAM-Miner-${version}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "license": "LICENSE"
+    },
+    "portable": {
+      "artifactName": "BEAM-Miner-${version}-portable.${ext}"
+    }
+  },
+  "allowScripts": {
+    "electron-winstaller": false
+  }
+}
