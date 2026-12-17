@@ -35,4 +35,4 @@ GitHub also shows a build-provenance attestation for each release file (`gh atte
 4. Never commit or upload the private key. Back it up offline; losing it means users must install the next version by hand.
 
 ## Reproducibility status
-Electron and NSIS outputs include timestamps, so two builds are not yet bit-identical. Today you can rebuild from the tagged source and compare the `app.asar` contents. Making builds bit-identical is planned for Phase 7.
+Electron and NSIS outputs include timestamps, so two builds are not yet bit-identical. Today you can rebuild from the tagged source and compare the `app.asar` contents. Making builds bit-identical is planned for Phase 6.

@@ -158,3 +158,20 @@ test('config: device id is read-only from the UI, names validated', () => {
   assert.equal(config.sanitize({ device: { id } }).config.device.id, id, 'id survives load from disk');
   assert.equal(config.sanitize({ device: { id: 'nope' } }).config.device.id, null);
 });
+
+test('no mojibake (UTF-8 read as ANSI) in source or docs', () => {
+  // Built from char codes so this file never contains the pattern itself: A-circumflex + Latin-1 symbol, or a-circumflex + euro sign.
+  const MOJIBAKE = new RegExp(`${String.fromCharCode(0xc2)}[${String.fromCharCode(0xa0)}-${String.fromCharCode(0xbf)}]|${String.fromCharCode(0xe2, 0x20ac)}`);
+  const root = path.join(__dirname, '..');
+  const bad = [];
+  const walk = dir => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (['node_modules', 'dist', '.git', 'fonts'].includes(e.name)) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(js|html|css|md|json|yml)$/.test(e.name) && MOJIBAKE.test(fs.readFileSync(p, 'utf8'))) bad.push(path.relative(root, p));
+    }
+  };
+  walk(root);
+  assert.deepEqual(bad, []);
+});

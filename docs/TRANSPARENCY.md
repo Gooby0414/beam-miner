@@ -11,7 +11,7 @@ Verify what BEAM Miner does yourself instead of trusting claims. Each item says 
 | github.com (xmrig/xmrig releases) | Download mining engines from official releases | When you install an engine | Planned (Phase 2) |
 | Your chosen mining pool | Submit shares (Stratum) | Only while mining | Planned (Phase 2) |
 | api.coingecko.com + pool/explorer APIs | Prices and network stats | When profitability is enabled | Planned (Phase 3) |
-| generativelanguage.googleapis.com | Gemini, with **your** key | Only when you use BEAM Intelligence | Planned (Phase 4) |
+| generativelanguage.googleapis.com | Gemini, with **your** key | Only when you use BEAM Intelligence | Planned (Phase 3) |
 
 How to check: open the Transparency page, or watch the process in Resource Monitor → Network, or with Wireshark. Any connection not in this table is a bug and should be reported.
 

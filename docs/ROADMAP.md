@@ -30,31 +30,31 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [ ] xmrig-cuda (NVIDIA) and OpenCL (AMD) GPU mining
 - [ ] Defender guidance (user-approved exclusion, never silent)
 
-## Phase 3: Profitability engine
+## Phase 3: Profitability engine + BEAM Intelligence
 - [ ] Data providers with source + timestamp: CoinGecko (prices), network stats from pool/explorer APIs
 - [ ] Net calculator: hashrate × share of network × reward × price − power cost − pool/conversion fees
 - [ ] Stale-data handling (refuse to switch on old data)
 - [ ] Auto-switching with threshold %, minimum run time, payout-threshold awareness
 - [ ] History in local SQLite or JSON-lines
 
-## Phase 4: BEAM Intelligence (Gemini)
+### BEAM Intelligence (Gemini), part of Phase 3
 - [ ] User key only; model chosen from free-tier Flash/Flash-Lite at build time, user-selectable
 - [ ] Function calling restricted to read-only app data + "propose setting change" (validated, needs a click)
 - [ ] Consent toggle for sharing mining data (exists in Settings already)
 - [ ] Usage meter, response cache, 429 backoff, offline fallback
 
-## Phase 5: Wallets and payouts
+## Phase 4: Wallets and payouts
 - [ ] Address book: coin + network + address, format and checksum validation (XMR base58, BTC bech32/base58check)
 - [ ] Robinhood BTC deposit address as a BTC destination (Bitcoin network only), no Robinhood login ever
 - [ ] Pool balance and payout readers (public pool APIs)
 - [ ] Optional pool-side conversion (e.g. pools that pay XMR-mined rewards in BTC), with every fee shown
 - [ ] Clear states: estimated → pending → confirmed → paid → received
 
-## Phase 6: Advanced
+## Phase 5: Advanced
 - [ ] Schedules, gaming mode (pause when a fullscreen app or game runs), notifications
 - [ ] Analytics charts, AMD live telemetry (ADLX), multi-GPU tuning
 
-## Phase 7: Security and public Windows release
+## Phase 6: Security and public Windows release
 - [x] Signed updates without a paid certificate (Ed25519 release key)
 - [ ] GitHub build-provenance attestations on every release (workflow ready)
 - [ ] Reproducible build verification guide
@@ -64,7 +64,7 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 ## After the Windows release
 - [ ] Multi-device: LAN view with code pairing, read-only ([MULTI_DEVICE.md](MULTI_DEVICE.md))
 - [ ] Optional BEAM account: passkeys, device keys, E2EE sync, self-hostable backend
-- [ ] macOS release: separate DMG, Keychain, notarization ([MACOS.md](MACOS.md))
+- [ ] Phase 7: macOS release, separate DMG, Keychain, notarization ([MACOS.md](MACOS.md))
 
 ## Decisions on record
 - No Authenticode certificate for now (cost); integrity via Ed25519-signed checksums + attestations. SmartScreen warnings are expected.

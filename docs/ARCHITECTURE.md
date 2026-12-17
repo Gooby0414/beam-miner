@@ -31,7 +31,7 @@ Runtime dependency count: **1** (`systeminformation`). Everything else is dev-on
 │ secrets.js   DPAPI-encrypted API keys, never sent to the renderer     │
 │ net.js       the only internet client: HTTPS host allowlist + log     │
 │ updater.js   Ed25519-signed checksum check → verified silent update   │
-│ planned: engines/ (Phase 2) · profit/ (3) · ai/ (4) · wallets/ (5)    │
+│ planned: engines/ (Phase 2) · profit/ + ai/ (3) · wallets/ (4)    │
 └──────────────┬────────────────────────────────────────────────────────┘
                │ planned: child processes with visible windows/logs
         XMRig (CPU/GPU) · other engines after review

@@ -15,7 +15,7 @@ function el(tag, props = {}, ...children) {
 }
 const GB = 1024 ** 3;
 const fmtGB = b => `${(b / GB).toFixed(1)} GB`;
-const fmt = (v, unit, d = 0) => (v == null ? 'â€”' : `${v.toFixed(d)}${unit}`);
+const fmt = (v, unit, d = 0) => (v == null ? '—' : `${v.toFixed(d)}${unit}`);
 
 // ---------- Navigation ----------
 const ICON = {
@@ -42,17 +42,17 @@ const PLANNED = {
     'Your measured hashrate and power draw, electricity cost, pool and conversion fees, payout minimums',
     'Optional automatic switching with a minimum run time and a switching threshold, so it does not flip over tiny differences',
     'Estimated, pending, confirmed and received amounts always kept separate'] },
-  intel: { phase: 4, title: 'BEAM Intelligence', intro: 'An optional Gemini assistant that uses your own API key.', items: [
+  intel: { phase: 3, title: 'BEAM Intelligence', intro: 'An optional Gemini assistant that uses your own API key.', items: [
     'Ask why earnings changed, how to improve hashrate, or which coin suits your GPU',
     'It only reads your mining stats if you allow it in Settings',
     'Its suggestions are checked against your limits and need your approval; it cannot run commands',
     'Usage meter, caching, and a clear message when the free quota runs out'] },
-  wallets: { phase: 5, title: 'Wallets & Payouts', intro: 'Receiving addresses only. Never seed phrases, private keys, or exchange logins.', items: [
+  wallets: { phase: 4, title: 'Wallets & Payouts', intro: 'Receiving addresses only. Never seed phrases, private keys, or exchange logins.', items: [
     'Saved addresses per coin and network, checked for format and network match',
     'A Robinhood BTC deposit address as a BTC payout destination, where the pool supports BTC payouts',
     'Pool balances and incoming payments tracked from public data',
     'Conversion only through pools that actually offer it, with every fee shown, and always optional'] },
-  analytics: { phase: 6, title: 'Analytics', intro: 'History of what your hardware actually did.', items: [
+  analytics: { phase: 5, title: 'Analytics', intro: 'History of what your hardware actually did.', items: [
     'Hashrate, temperature and power charts over time',
     'Earnings history split into estimated, confirmed and received',
     'Schedules, gaming mode and notifications'] },
@@ -94,7 +94,7 @@ function showPage() {
     const p = PLANNED[id];
     const page = $('#page-planned');
     page.replaceChildren(el('div', { class: 'card planned-hero' },
-      el('span', { class: 'tag plain', text: `Not built yet Â· Phase ${p.phase}` }),
+      el('span', { class: 'tag plain', text: `Not built yet · Phase ${p.phase}` }),
       el('h2', { text: p.title }), el('p', { class: 'muted', text: p.intro }),
       el('ul', { class: 'planned-list' }, ...p.items.map(t => el('li', { text: t })))),
       el('p', { class: 'muted small', text: 'This page shows the plan only. Nothing here works yet, and the app does not pretend otherwise.' }));
@@ -109,13 +109,13 @@ function showPage() {
 let HW = null;
 
 function kv(target, rows) {
-  target.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v ?? 'â€”' })]));
+  target.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v ?? '—' })]));
 }
 
 function renderHardware(data) {
   HW = data;
   const { hw, capabilities, recommendations, recommendedLimits } = data;
-  $('#hw-detected-at').textContent = `Detected ${new Date(hw.detectedAt).toLocaleString()} Â· read locally, nothing sent`;
+  $('#hw-detected-at').textContent = `Detected ${new Date(hw.detectedAt).toLocaleString()} · read locally, nothing sent`;
   kv($('#hw-cpu'), [
     ['Model', hw.cpu.brand], ['Cores / threads', `${hw.cpu.cores} / ${hw.cpu.threads}`],
     ['Base clock', hw.cpu.baseGHz ? `${hw.cpu.baseGHz} GHz` : null],
@@ -134,11 +134,11 @@ function renderHardware(data) {
   else gpuBox.replaceChildren(...hw.gpus.map(g => el('div', { class: 'gpu', id: `gpu-${g.index}` },
     el('div', { class: 'gpu-head' }, el('span', { text: g.name }), el('span', { class: 'tag plain', text: g.vendor.toUpperCase() })),
     el('dl', { class: 'kv' }, el('dt', { text: 'VRAM' }), el('dd', { text: g.vramMB ? `${(g.vramMB / 1024).toFixed(1)} GB` : 'Unknown' }),
-      el('dt', { text: 'Driver' }), el('dd', { text: g.driver ?? 'â€”' }),
+      el('dt', { text: 'Driver' }), el('dd', { text: g.driver ?? '—' }),
       el('dt', { text: 'Live telemetry' }), el('dd', { text: g.telemetry })),
     g.telemetry === 'nvidia-smi' ? el('div', { class: 'meters' },
       ...[['util', 'Load'], ['temp', 'Temperature'], ['power', 'Power'], ['vram', 'VRAM used']].map(([k, l]) =>
-        el('div', { class: 'meter' }, el('div', { class: 'label', text: l }), el('div', { class: 'num', 'data-m': k, text: 'â€”' }),
+        el('div', { class: 'meter' }, el('div', { class: 'label', text: l }), el('div', { class: 'num', 'data-m': k, text: '—' }),
           el('div', { class: 'bar' }, el('div', { class: 'fill', 'data-f': k }))))) : null)));
 
   const tbody = $('#hw-caps tbody');
@@ -193,7 +193,7 @@ async function tick() {
   const memPct = (t.memory.used / t.memory.total) * 100;
   push(history.cpu, t.cpu.loadPct); push(history.mem, memPct);
   $('#d-cpu').textContent = fmt(t.cpu.loadPct, '%');
-  $('#d-cpu-sub').textContent = t.cpu.tempC != null ? `${t.cpu.tempC.toFixed(0)} Â°C` : 'Temperature not readable on this PC';
+  $('#d-cpu-sub').textContent = t.cpu.tempC != null ? `${t.cpu.tempC.toFixed(0)} °C` : 'Temperature not readable on this PC';
   $('#d-mem').textContent = fmt(memPct, '%');
   $('#d-mem-sub').textContent = `${fmtGB(t.memory.used)} used of ${fmtGB(t.memory.total)}`;
 
@@ -201,18 +201,18 @@ async function tick() {
   if (g) {
     push(history.gpu, g.utilPct);
     $('#d-gpu').textContent = fmt(g.utilPct, '%');
-    $('#d-gpu-sub').textContent = [fmt(g.tempC, ' Â°C'), fmt(g.powerW, ' W'), g.fanPct != null ? `fan ${g.fanPct}%` : null].filter(Boolean).join(' Â· ');
+    $('#d-gpu-sub').textContent = [fmt(g.tempC, ' °C'), fmt(g.powerW, ' W'), g.fanPct != null ? `fan ${g.fanPct}%` : null].filter(Boolean).join(' · ');
   } else {
-    $('#d-gpu').textContent = 'â€”';
+    $('#d-gpu').textContent = '—';
     $('#d-gpu-sub').textContent = HW?.hw.gpus.length ? 'Live GPU data not available for this GPU yet' : 'No dedicated GPU';
   }
   for (const n of t.nvidia) {
     const card = document.getElementById(`gpu-${n.index}`);
     if (!card) continue;
     setMeter(card, 'util', fmt(n.utilPct, '%'), n.utilPct);
-    setMeter(card, 'temp', fmt(n.tempC, ' Â°C'), n.tempC);
-    setMeter(card, 'power', n.powerW != null ? `${n.powerW.toFixed(0)} / ${n.powerLimitW?.toFixed(0) ?? '?'} W` : 'â€”', n.powerLimitW ? (n.powerW / n.powerLimitW) * 100 : 0);
-    setMeter(card, 'vram', n.vramUsedMB != null ? `${(n.vramUsedMB / 1024).toFixed(1)} GB` : 'â€”', n.vramTotalMB ? (n.vramUsedMB / n.vramTotalMB) * 100 : 0);
+    setMeter(card, 'temp', fmt(n.tempC, ' °C'), n.tempC);
+    setMeter(card, 'power', n.powerW != null ? `${n.powerW.toFixed(0)} / ${n.powerLimitW?.toFixed(0) ?? '?'} W` : '—', n.powerLimitW ? (n.powerW / n.powerLimitW) * 100 : 0);
+    setMeter(card, 'vram', n.vramUsedMB != null ? `${(n.vramUsedMB / 1024).toFixed(1)} GB` : '—', n.vramTotalMB ? (n.vramUsedMB / n.vramTotalMB) * 100 : 0);
   }
   if (!$('#page-dashboard').hidden) {
     spark($('#spark-cpu'), history.cpu, '#d4af6a');
@@ -234,7 +234,7 @@ async function renderNetwork() {
   $('#net-table tbody').replaceChildren(...log.slice().reverse().map(r => el('tr', {},
     el('td', { text: new Date(r.at).toLocaleTimeString() }), el('td', { text: r.purpose ?? r.method }),
     el('td', {}, el('code', { text: r.url })),
-    el('td', {}, el('span', { class: `tag ${r.action === 'allowed' ? 'supported' : 'unsupported'}`, text: r.status ? `${r.action} Â· ${r.status}` : r.action })))));
+    el('td', {}, el('span', { class: `tag ${r.action === 'allowed' ? 'supported' : 'unsupported'}`, text: r.status ? `${r.action} · ${r.status}` : r.action })))));
 }
 
 // ---------- Device ----------
@@ -306,7 +306,7 @@ function wireSettings() {
 // ---------- Updates ----------
 const UPDATE_TAG = { 'up-to-date': 'supported', ready: 'supported', available: 'limited', downloading: 'limited', checking: 'plain', idle: 'plain', error: 'unsupported' };
 function renderUpdate(u) {
-  const label = { idle: 'Not checked yet', checking: 'Checkingâ€¦', 'up-to-date': 'Up to date', available: 'Update available', downloading: 'Downloading', ready: 'Ready to install', error: 'Update problem' }[u.status] ?? u.status;
+  const label = { idle: 'Not checked yet', checking: 'Checking…', 'up-to-date': 'Up to date', available: 'Update available', downloading: 'Downloading', ready: 'Ready to install', error: 'Update problem' }[u.status] ?? u.status;
   $('#update-status').replaceChildren(el('span', { class: `tag ${UPDATE_TAG[u.status] ?? 'plain'}`, text: label }), ' ',
     el('span', { class: 'muted small', text: u.message ?? (u.kind === 'source' ? 'Running from source: automatic installs are off.' : '') }));
   $('#update-install').hidden = u.status !== 'ready';
@@ -321,7 +321,7 @@ async function boot() {
   wireSettings();
 
   const info = await window.beam.appInfo();
-  $('#version').textContent = `v${info.version} Â· Preview`;
+  $('#version').textContent = `v${info.version} · Preview`;
   kv($('#data-paths'), [['Settings file', info.configFile], ['Data folder', info.dataDir], ['Stored secrets', 'Gemini API key only, encrypted']]);
   $('#open-data').addEventListener('click', () => window.beam.openDataFolder());
 
@@ -336,7 +336,7 @@ async function boot() {
     $('#hw-detected-at').textContent = `Hardware detection failed: ${err.message}. The rest of the app still works.`;
   }
   $('#redetect').addEventListener('click', async () => {
-    $('#hw-detected-at').textContent = 'Scanningâ€¦';
+    $('#hw-detected-at').textContent = 'Scanning…';
     renderHardware(await window.beam.redetect());
   });
 

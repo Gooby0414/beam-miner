@@ -26,7 +26,7 @@ function createStore(file, safeStorage) {
       if (!KEY_PATTERN.test(v)) throw new Error('That does not look like an API key (expected 20 to 512 characters, no spaces).');
       write({ ...read(), [name]: safeStorage.encryptString(v).toString('base64') });
     },
-    /** Main process only (used by the Gemini client in Phase 4). */
+    /** Main process only (used by the Gemini client in Phase 3). */
     get(name) {
       const enc = read()[name];
       return enc ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : null;

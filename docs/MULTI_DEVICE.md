@@ -16,7 +16,7 @@ Status: **design only**, except the per-PC device identity (implemented in v0.2.
    │ emits stats snapshots (versioned JSON)
  Device identity (UUID + name)                  ← implemented v0.2.0
    │
- ├─ A. LAN view (no account)                    ← Phase 6
+ ├─ A. LAN view (no account)                    ← after Windows release
  └─ B. Optional BEAM account (cloud or self-host) ← after the Windows release
 ```
 
