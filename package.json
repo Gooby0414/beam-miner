@@ -57,5 +57,8 @@
     "type": "git",
     "url": "https://github.com/Gooby0414/beam-miner.git"
   },
-  "homepage": "https://beamportal.dev"
+  "homepage": "https://beamportal.dev",
+  "overrides": {
+    "tar": "^8.0.2"
+  }
 }
