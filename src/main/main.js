@@ -32,6 +32,9 @@ let updater;
 let engines;
 let cudaEngine;
 const miners = { cpu: null, gpu: null };
+// Engines and mining files live here. Default: the app data folder. settings.json "engines.folder" can move them,
+// e.g. into a folder already excluded from antivirus, so Windows Security stops quarantining miners.
+const runtimeDir = () => settings.engines.folder || dataDir;
 const anyMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
 const stopAll = reason => { miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
 let sleepBlock = null;
@@ -137,10 +140,10 @@ handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {
   const { recommendedLimits } = await getHardware();
   const threads = settings.limits.cpuThreads ?? recommendedLimits.cpuThreads;
   const run = (device, extra) => {
-    miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(dataDir, 'mining', device), onEvent: miningChanged, ...extra });
+    miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, ...extra });
     miners[device].start({ address, worker, threads });
     const pool = miners[device].status().pool;
-    net.record({ method: 'STRATUM', url: `stratum+tcp://${device === 'gpu' ? pool.gpuUrl : pool.url}`, purpose: `Mining pool ${pool.name}, ${device.toUpperCase()} (XMRig connects directly)`, action: 'allowed' });
+    net.record({ method: 'STRATUM', url: `stratum+tcp://${pool.url}`, purpose: `Mining pool ${pool.name}, ${device.toUpperCase()} (XMRig connects directly)`, action: 'allowed' });
   };
   // Validate the GPU route before starting anything, so a BTC address doesn't leave the CPU half started.
   if (useGpu && !miners.gpu?.status().want) run('gpu', { cudaLoader: cuda.exePath });
@@ -171,9 +174,9 @@ app.whenReady().then(() => {
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
-  engines = createEngines(dataDir);
-  cudaEngine = createEngines(dataDir, XMRIG_CUDA);
-  for (const d of ['mining', 'mining/cpu', 'mining/gpu']) createMiner({ exePath: null, workDir: path.join(dataDir, d) }).killStray(); // XMRig left over from a crash
+  engines = createEngines(runtimeDir());
+  cudaEngine = createEngines(runtimeDir(), XMRIG_CUDA);
+  for (const d of ['mining', 'mining/cpu', 'mining/gpu']) createMiner({ exePath: null, workDir: path.join(runtimeDir(), d) }).killStray(); // XMRig left over from a crash
   // Temperature guard: stop CPU or GPU mining above the user's limits (CPU only where Windows reports its temperature).
   setInterval(async () => {
     if (!anyMining()) return;

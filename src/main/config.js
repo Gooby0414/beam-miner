@@ -21,6 +21,7 @@ const SCHEMA = {
   'updates.autoCheck': { type: 'boolean', def: true },
   // Developer channel: a local build folder (signed builds only). Set in settings.json, not from the UI.
   'updates.localFolder': { type: 'string', maxLength: 260, def: null, nullable: true, readonly: true },
+  'engines.folder': { type: 'string', maxLength: 260, def: null, nullable: true, readonly: true }, // set in settings.json only
   'mining.address': { type: 'string', maxLength: 128, def: null, nullable: true }, // receiving address only
   'mining.worker': { type: 'string', maxLength: 32, def: null, nullable: true },
   'mining.useCpu': { type: 'boolean', def: true },

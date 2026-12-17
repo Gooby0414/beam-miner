@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-17
+### Changed
+- BTC payouts now go through zpool for both CPU and GPU, into one balance. There's no account; BTC is paid daily once the balance passes 0.00075, with a 1% fee. The GPU mines KawPow and the CPU mines GhostRider. Tested live: about 37 MH/s plus 2.5 kH/s, shares accepted. unMineable no longer offers KawPow, and NiceHash only pays to NiceHash account addresses.
+### Added
+- `engines.folder` in settings.json moves the engines and mining files, for example into a folder already excluded from antivirus. It isn't settable from the UI.
+
 ## [0.2.7] to [0.2.11] - 2026-12-17
 ### Fixed
 - The app looked like it crashed while updating: at launch it closed silently to install an update, and reopening it mid-install got it closed again. It now shows an "Updating BEAM Miner" notice first and reopens by itself as the new version.

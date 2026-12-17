@@ -12,28 +12,33 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const http = require('node:http');
 
-// Both pools mine Monero (RandomX). Terms read from each pool's own API on 2026-12-17.
+// Pool terms checked against each pool's own API or servers on 2026-12-17.
+// One pool per payout coin, for both CPU and GPU, so everything adds up in one balance toward one payout minimum.
 const POOLS = {
   XMR: {
-    name: 'MoneroOcean', url: 'gulf.moneroocean.stream:10128', gpuUrl: 'gulf.moneroocean.stream:10128', coin: 'XMR',
-    fee: '0% pool fee (GPU mines KawPow coins, paid out in XMR)',
-    payout: 'Paid in XMR. Minimum 0.003 XMR once you lower it on the pool dashboard (default 0.3 XMR). Withdrawal fee up to 0.0004 XMR.',
+    name: 'MoneroOcean', coin: 'XMR',
     // Monero standard (4...) or subaddress (8...), 95 base58 characters.
     // shortcut: format check only, no Keccak checksum; the pool rejects a bad address at login and we show that error.
     address: /^[48][1-9A-HJ-NP-Za-km-z]{94}$/,
+    cpu: { url: 'gulf.moneroocean.stream:10128', algo: 'rx/0', label: 'RandomX' },
+    gpu: { url: 'gulf.moneroocean.stream:10128', algo: 'kawpow', label: 'KawPow' },
     user: (address, worker) => address, pass: worker => worker,
+    fee: '0% pool fee',
+    payout: 'Paid in XMR. Minimum 0.003 XMR once you lower it on the pool dashboard (default 0.3 XMR). Withdrawal fee up to 0.0004 XMR.',
     dashboard: 'https://moneroocean.stream/',
     source: 'https://api.moneroocean.stream/config',
   },
   BTC: {
-    name: 'unMineable', url: 'rx.unmineable.com:3333', gpuUrl: null, // unMineable dropped KawPow: kp.unmineable.com no longer resolves (checked 2026-12-17)
-    coin: 'BTC',
-    fee: '1% pool fee; the pool converts the mined XMR to BTC',
-    payout: 'Paid in BTC (works with a Robinhood BTC deposit address). Minimum 0.00075 BTC, which takes a long time on one CPU.',
-    address: /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$|^(bc1)[0-9A-Za-z]{39,59}$/, // unMineable's own regex for BTC
-    user: (address, worker) => `BTC:${address}.${worker}`, pass: () => 'x',
-    dashboard: 'https://unmineable.com/',
-    source: 'https://api.unminable.com/v4/coin/BTC',
+    // zpool: no account, pays BTC to any BTC address. (NiceHash needs a NiceHash account address; unMineable dropped KawPow.)
+    name: 'zpool', coin: 'BTC',
+    address: /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$|^(bc1)[0-9A-Za-z]{39,59}$/,
+    cpu: { url: 'ghostrider.na.mine.zpool.ca:5354', algo: 'gr', label: 'GhostRider' },
+    gpu: { url: 'kawpow.na.mine.zpool.ca:1325', algo: 'kawpow', label: 'KawPow' },
+    user: address => address, pass: worker => `c=BTC,ID=${worker}`,
+    fee: '1% pool fee; mined coins are auto-converted to BTC',
+    payout: 'Paid in BTC to this address once a day when the balance is above 0.00075 BTC. No account needed.',
+    dashboard: 'https://www.zpool.ca/wallet (paste your address)',
+    source: 'https://www.zpool.ca/api/status',
   },
 };
 
@@ -44,6 +49,7 @@ const coinFor = address => Object.keys(POOLS).find(c => POOLS[c].address.test(ad
 function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token }) {
   const pool = POOLS[coinFor(address)];
   const gpu = device === 'gpu';
+  const route = pool[device];
   return {
     autosave: false,
     background: false,
@@ -55,7 +61,7 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
     opencl: false,
     cuda: gpu ? { enabled: true, loader: cudaLoader } : false,
     'pause-on-battery': true,
-    pools: [{ url: gpu ? pool.gpuUrl : pool.url, user: pool.user(address, worker), pass: pool.pass(worker), keepalive: true, tls: false, algo: gpu ? 'kawpow' : 'rx/0' }],
+    pools: [{ url: route.url, user: pool.user(address, worker), pass: pool.pass(worker), keepalive: true, tls: false, algo: route.algo }],
   };
 }
 
@@ -126,7 +132,8 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true, env });
     fs.writeFileSync(pidFile, String(child.pid));
     startedAt = startedAt ?? new Date().toISOString();
-    addLog(`[BEAM] Started XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU (KawPow)' : `${opts.threads} CPU threads (RandomX)`} → ${POOLS[opts.coin].name} ${device === 'gpu' ? POOLS[opts.coin].gpuUrl : POOLS[opts.coin].url}`);
+    const route = POOLS[opts.coin][device];
+    addLog(`[BEAM] Started XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${POOLS[opts.coin].name} ${route.url}`);
     let buf = '';
     const onData = d => {
       buf += d.toString();
@@ -169,7 +176,6 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     const coin = coinFor(address);
     if (!coin) throw new Error('That is not a Monero (XMR) or Bitcoin (BTC) receiving address. Paste the address exactly, with no spaces.');
     if (device === 'cpu' && (!Number.isInteger(threads) || threads < 1)) throw new Error('Thread count must be at least 1.');
-    if (device === 'gpu' && !POOLS[coin].gpuUrl) throw new Error(`GPU mining pays out in XMR only for now: ${POOLS[coin].name} has no GPU algorithm the open-source engine supports. Use an XMR address for GPU, or CPU-mine to BTC.`);
     if (child) return;
     killStray();
     opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads };
@@ -194,13 +200,14 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
 
   return {
     start, stop, killStray,
-    status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, threads: opts?.threads ?? null, pool: opts ? poolInfo(opts.coin) : null, log: log.slice(-80) }),
+    status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, threads: opts?.threads ?? null, pool: opts ? poolInfo(opts.coin, device) : null, log: log.slice(-80) }),
   };
 }
 
-function poolInfo(coin) {
-  const { name, url, gpuUrl, fee, payout, dashboard, source } = POOLS[coin];
-  return { coin, name, url, gpuUrl, fee, payout, dashboard, source };
+function poolInfo(coin, device = 'cpu') {
+  const { name, fee, payout, dashboard, source } = POOLS[coin];
+  const { url, label } = POOLS[coin][device];
+  return { coin, name, url, algorithm: label, fee, payout, dashboard, source };
 }
 
 module.exports = { createMiner, buildConfig, coinFor, poolInfo, POOLS };

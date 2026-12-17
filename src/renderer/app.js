@@ -261,7 +261,7 @@ function renderMining({ cpu, gpu }) {
   $('#mine-stop').hidden = !on;
   const err = [cpu.error && `CPU: ${cpu.error}`, gpu.error && `GPU: ${gpu.error}`].filter(Boolean).join(' · ');
   if (err) $('#mine-msg').textContent = err;
-  for (const [k, m, extra] of [['cpu', cpu, m => `${m.threads} threads`], ['gpu', gpu, () => 'NVIDIA']]) {
+  for (const [k, m, extra] of [['cpu', cpu, m => `${m.pool?.algorithm ?? ''} · ${m.threads} threads`], ['gpu', gpu, m => `${m.pool?.algorithm ?? ''} · NVIDIA`]]) {
     const s = m.stats;
     $(`#m-${k}`).textContent = m.running ? fmtHr(s?.hashrate?.[0]) : '—';
     $(`#m-${k}-sub`).textContent = m.running ? `60 s avg ${fmtHr(s?.hashrate?.[1])} · ${extra(m)}${s ? ` · ${fmtDur(s.uptime)}` : ''}` : 'Off';
