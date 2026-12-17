@@ -135,3 +135,5 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .updating { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(5, 5, 10, .88); }
 .updating .card { max-width: 440px; border-color: rgba(212, 175, 106, .45); }
 .updating h2 { color: var(--accent-soft); }
+.hp-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 4px 0 12px; padding: 10px 12px; border: 1px solid rgba(212, 175, 106, .35); border-radius: 10px; }
+.hp-row p { margin: 0; }

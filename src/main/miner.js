@@ -12,33 +12,41 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const http = require('node:http');
 
-// Pool terms checked against each pool's own API or servers on 2026-12-17.
-// One pool per payout coin, for both CPU and GPU, so everything adds up in one balance toward one payout minimum.
+// Pool terms checked against each pool's own API or servers on 2026-12-17. Each payout coin has one route per device.
+const XMR_ROUTE = {
+  name: 'MoneroOcean', user: address => address, pass: worker => worker,
+  fee: '0% pool fee',
+  payout: 'Paid in XMR. Minimum 0.003 XMR once you lower it on the pool dashboard (default 0.3 XMR). Withdrawal fee up to 0.0004 XMR.',
+  dashboard: 'https://moneroocean.stream/', source: 'https://api.moneroocean.stream/config',
+};
 const POOLS = {
   XMR: {
-    name: 'MoneroOcean', coin: 'XMR',
+    coin: 'XMR',
     // Monero standard (4...) or subaddress (8...), 95 base58 characters.
     // shortcut: format check only, no Keccak checksum; the pool rejects a bad address at login and we show that error.
     address: /^[48][1-9A-HJ-NP-Za-km-z]{94}$/,
-    cpu: { url: 'gulf.moneroocean.stream:10128', algo: 'rx/0', label: 'RandomX' },
-    gpu: { url: 'gulf.moneroocean.stream:10128', algo: 'kawpow', label: 'KawPow' },
-    user: (address, worker) => address, pass: worker => worker,
-    fee: '0% pool fee',
-    payout: 'Paid in XMR. Minimum 0.003 XMR once you lower it on the pool dashboard (default 0.3 XMR). Withdrawal fee up to 0.0004 XMR.',
-    dashboard: 'https://moneroocean.stream/',
-    source: 'https://api.moneroocean.stream/config',
+    cpu: { ...XMR_ROUTE, url: 'gulf.moneroocean.stream:10128', algo: 'rx/0', label: 'RandomX' },
+    gpu: { ...XMR_ROUTE, url: 'gulf.moneroocean.stream:10128', algo: 'kawpow', label: 'KawPow' },
   },
   BTC: {
-    // zpool: no account, pays BTC to any BTC address. (NiceHash needs a NiceHash account address; unMineable dropped KawPow.)
-    name: 'zpool', coin: 'BTC',
+    coin: 'BTC',
     address: /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$|^(bc1)[0-9A-Za-z]{39,59}$/,
-    cpu: { url: 'ghostrider.na.mine.zpool.ca:5354', algo: 'gr', label: 'GhostRider' },
-    gpu: { url: 'kawpow.na.mine.zpool.ca:1325', algo: 'kawpow', label: 'KawPow' },
-    user: address => address, pass: worker => `c=BTC,ID=${worker}`,
-    fee: '1% pool fee; mined coins are auto-converted to BTC',
-    payout: 'Paid in BTC to this address once a day when the balance is above 0.00075 BTC. No account needed.',
-    dashboard: 'https://www.zpool.ca/wallet (paste your address)',
-    source: 'https://www.zpool.ca/api/status',
+    // CPU: RandomX earns about 2.4x what GhostRider does on this class of CPU (measured 2026-12-17), so BTC goes via unMineable.
+    cpu: {
+      name: 'unMineable', url: 'rx.unmineable.com:3333', algo: 'rx/0', label: 'RandomX',
+      user: (address, worker) => `BTC:${address}.${worker}`, pass: () => 'x',
+      fee: '1% pool fee; mined XMR is converted to BTC',
+      payout: 'Paid in BTC to this address once the balance passes 0.00075 BTC. No account needed.',
+      dashboard: 'https://unmineable.com/ (search your address)', source: 'https://api.unminable.com/v4/coin/BTC',
+    },
+    // GPU: zpool, no account. (unMineable dropped KawPow; NiceHash only pays NiceHash account addresses.)
+    gpu: {
+      name: 'zpool', url: 'kawpow.na.mine.zpool.ca:1325', algo: 'kawpow', label: 'KawPow',
+      user: address => address, pass: worker => `c=BTC,ID=${worker}`,
+      fee: '1% pool fee; mined coins are converted to BTC',
+      payout: 'Paid in BTC to this address once a day when the balance is above 0.00075 BTC. No account needed.',
+      dashboard: 'https://www.zpool.ca/wallet (paste your address)', source: 'https://www.zpool.ca/api/status',
+    },
   },
 };
 
@@ -61,7 +69,7 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
     opencl: false,
     cuda: gpu ? { enabled: true, loader: cudaLoader } : false,
     'pause-on-battery': true,
-    pools: [{ url: route.url, user: pool.user(address, worker), pass: pool.pass(worker), keepalive: true, tls: false, algo: route.algo }],
+    pools: [{ url: route.url, user: route.user(address, worker), pass: route.pass(worker), keepalive: true, tls: false, algo: route.algo }],
   };
 }
 
@@ -133,7 +141,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     fs.writeFileSync(pidFile, String(child.pid));
     startedAt = startedAt ?? new Date().toISOString();
     const route = POOLS[opts.coin][device];
-    addLog(`[BEAM] Started XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${POOLS[opts.coin].name} ${route.url}`);
+    addLog(`[BEAM] Started XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.url}`);
     let buf = '';
     const onData = d => {
       buf += d.toString();
@@ -205,8 +213,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
 }
 
 function poolInfo(coin, device = 'cpu') {
-  const { name, fee, payout, dashboard, source } = POOLS[coin];
-  const { url, label } = POOLS[coin][device];
+  const { name, url, label, fee, payout, dashboard, source } = POOLS[coin][device];
   return { coin, name, url, algorithm: label, fee, payout, dashboard, source };
 }
 

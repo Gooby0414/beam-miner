@@ -235,6 +235,7 @@ async function renderEngine() {
   const ready = e.state === 'ready' && (!e.cuda || e.cuda.state === 'ready');
   $('#engine-msg').textContent = e.message ?? e.cuda?.message ?? '';
   $('#engine-install').hidden = ready;
+  window.beam.hugePagesStatus().then(h => { $('#hp-row').hidden = h === 'active'; });
   $('#engine-allow').hidden = ![e.state, e.cuda?.state].some(x => ['blocked', 'removed'].includes(x));
   $('#mine-start').disabled = !ready;
   return e;
@@ -292,6 +293,11 @@ function wireMining() {
     const e = await renderEngine();
     if (failed) $('#engine-msg').textContent = failed;
     else if (e.state === 'ready') $('#engine-msg').textContent = 'Verified against XMRig\'s published SHA-256. Ready.';
+  });
+  $('#hp-enable').addEventListener('click', async () => {
+    await window.beam.enableHugePages();
+    $('#hp-enable').disabled = true;
+    $('#engine-msg').textContent = 'Approve the Windows admin prompt. Then sign out of Windows and back in (or restart), and huge pages will be on.';
   });
   $('#engine-allow').addEventListener('click', async () => {
     const folder = await window.beam.allowEngineInDefender();

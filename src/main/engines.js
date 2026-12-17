@@ -103,4 +103,37 @@ function createEngines(baseDir, engine = XMRIG) {
   return { status, install, requestDefenderExclusion, dir };
 }
 
-module.exports = { createEngines, XMRIG, XMRIG_CUDA, sha256File };
+// ---- Huge pages (Windows "Lock pages in memory") ----
+const WHOAMI = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe');
+// RandomX runs ~50-60% faster with large pages. Windows only allows them for accounts that hold
+// SeLockMemoryPrivilege, which needs an admin to grant it once and a sign-out/in to take effect.
+
+/** 'active' (in this session's token), or 'missing'. */
+function hugePagesStatus() {
+  try {
+    const out = require('node:child_process').execFileSync(WHOAMI, ['/priv'], { encoding: 'utf8', windowsHide: true });
+    return /SeLockMemoryPrivilege/.test(out) ? 'active' : 'missing';
+  } catch { return 'missing'; }
+}
+
+/** Opens an elevated PowerShell (Windows shows a UAC prompt) that grants "Lock pages in memory" to this Windows account only. */
+function requestHugePages() {
+  const csv = require('node:child_process').execFileSync(WHOAMI, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  const sid = csv.trim().split(',').pop().replace(/"/g, '');
+  if (!/^S-1-[\d-]+$/.test(sid)) throw new Error('Could not read your Windows account ID.');
+  const script = [
+    `$sid='${sid}'; $f=Join-Path $env:TEMP 'beam-lpm.inf'; $db=Join-Path $env:TEMP 'beam-lpm.sdb'`,
+    'secedit /export /cfg $f /areas USER_RIGHTS | Out-Null',
+    '$c = Get-Content $f',
+    "$line = $c | Where-Object { $_ -like 'SeLockMemoryPrivilege*' }",
+    "if ($line) { if ($line -notmatch [regex]::Escape($sid)) { $c = $c -replace '^(SeLockMemoryPrivilege = .*)$', ('$1,*' + $sid) } }",
+    "else { $c = $c -replace '^\\[Privilege Rights\\]$', (\"[Privilege Rights]`r`nSeLockMemoryPrivilege = *\" + $sid) }",
+    'Set-Content $f $c -Encoding Unicode',
+    'secedit /configure /db $db /cfg $f /areas USER_RIGHTS | Out-Null',
+    'Remove-Item $f, $db -ErrorAction SilentlyContinue',
+  ].join('\n');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+}
+
+module.exports = { createEngines, XMRIG, XMRIG_CUDA, sha256File, hugePagesStatus, requestHugePages };

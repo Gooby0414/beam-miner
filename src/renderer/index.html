@@ -209,6 +209,10 @@
               <button class="btn primary" id="engine-install">Download and verify engines</button>
               <button class="btn" id="engine-allow" hidden>Allow it in Windows Security</button>
             </div>
+            <div class="hp-row" id="hp-row" hidden>
+              <p class="small"><strong>Huge pages: off.</strong> <span class="muted">They make CPU mining about 50% faster. Windows needs to allow it once: approve the admin prompt, then sign out of Windows and back in.</span></p>
+              <button class="btn" id="hp-enable">Turn on huge pages</button>
+            </div>
             <p class="sub">Downloaded only from XMRig's official GitHub release and checked against its published SHA-256. Windows Security flags every miner as a "Trojan". The Allow button excludes only the engine folder, after a Windows admin prompt you approve.</p>
           </div>
           <div class="card">
@@ -216,10 +220,10 @@
             <form id="mine-form" class="form">
               <label>Receiving address (XMR or BTC)
                 <input type="text" name="address" maxlength="128" spellcheck="false" autocomplete="off" required placeholder="Paste a receiving address, never a seed phrase">
-                <span class="hint">BTC (for example a Robinhood BTC deposit address) is paid by zpool: no account, 1% fee, paid daily once you pass 0.00075 BTC. XMR is paid by MoneroOcean: 0% fee, 0.003 XMR minimum after you lower it on their site. Both work for CPU and GPU.</span>
+                <span class="hint">BTC (for example a Robinhood BTC deposit address): CPU earnings are paid by unMineable, GPU earnings by zpool. No account, 1% fee, each pays once its balance passes 0.00075 BTC. XMR: MoneroOcean pays both, 0% fee, from 0.003 XMR after you lower the minimum on their site.</span>
               </label>
               <label>Worker name (optional) <input type="text" name="worker" maxlength="32" spellcheck="false" placeholder="beam"></label>
-              <label class="toggle"><input type="checkbox" name="useCpu"><span>Mine with the CPU (RandomX for XMR, GhostRider for BTC)</span></label>
+              <label class="toggle"><input type="checkbox" name="useCpu"><span>Mine with the CPU (RandomX)</span></label>
               <label class="toggle" id="use-gpu-row"><input type="checkbox" name="useGpu"><span id="use-gpu-text">Mine with the NVIDIA GPU (KawPow)</span></label>
               <label class="toggle"><input type="checkbox" name="consent" required><span id="consent-text">I understand: this uses my hardware and electricity, XMRig gives 1% of mining time to its developers, the pool takes the fee above, and earnings are not guaranteed.</span></label>
               <div class="form-actions">

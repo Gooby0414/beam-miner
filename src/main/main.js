@@ -15,7 +15,7 @@ const config = require('./config');
 const { createStore } = require('./secrets');
 const net = require('./net');
 const { createUpdater } = require('./updater');
-const { createEngines, XMRIG_CUDA } = require('./engines');
+const { createEngines, XMRIG_CUDA, hugePagesStatus, requestHugePages } = require('./engines');
 const { createMiner } = require('./miner');
 const os = require('node:os');
 const crypto = require('node:crypto');
@@ -127,6 +127,8 @@ handle('engine:install', async () => {
   if (await hasNvidia() && (await cudaEngine.status()).state !== 'ready') await cudaEngine.install();
 });
 handle('engine:allowDefender', () => engines.requestDefenderExclusion());
+handle('engine:hugePages', () => hugePagesStatus());
+handle('engine:enableHugePages', () => { requestHugePages(); diag('huge pages permission requested'); return true; });
 const idle = { running: false, want: false, log: [] };
 handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }));
 handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {

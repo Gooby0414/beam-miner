@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('beam', {
   engineStatus: call('engine:status'),
   installEngine: call('engine:install'),
   allowEngineInDefender: call('engine:allowDefender'),
+  hugePagesStatus: call('engine:hugePages'),
+  enableHugePages: call('engine:enableHugePages'),
   minerStatus: call('miner:status'),
   startMining: call('miner:start'),
   stopMining: call('miner:stop'),

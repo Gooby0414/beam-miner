@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-17
+### Changed
+- BTC CPU mining is back on RandomX through unMineable. Measured live, it earns about 2.4 times what GhostRider on zpool did on an i9-14900F. GPU BTC stays on zpool (KawPow).
+### Added
+- One-click huge pages: grants Windows "Lock pages in memory" to your account only, after an admin prompt you approve, then a sign-out and back in. RandomX on an i9-14900F is stuck around 6 kH/s without huge pages.
+
 ## [0.2.12] - 2026-12-17
 ### Changed
 - BTC payouts now go through zpool for both CPU and GPU, into one balance. There's no account; BTC is paid daily once the balance passes 0.00075, with a 1% fee. The GPU mines KawPow and the CPU mines GhostRider. Tested live: about 37 MH/s plus 2.5 kH/s, shares accepted. unMineable no longer offers KawPow, and NiceHash only pays to NiceHash account addresses.
