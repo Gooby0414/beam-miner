@@ -35,6 +35,10 @@ const miners = { cpu: null, gpu: null };
 const anyMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
 const stopAll = reason => { miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
 let sleepBlock = null;
+let restartingForUpdate = false;
+// Plain-text diagnostics (no addresses, no keys): why the app started, updated or stopped. Lives next to settings.json.
+const diag = msg => { try { require('node:fs').appendFileSync(path.join(dataDir, 'beam.log'), `${new Date().toISOString()} v${VERSION} ${msg}\n`); } catch { /* never block on logging */ } };
+process.on('uncaughtException', err => diag(`uncaught: ${err.stack ?? err}`));
 
 async function getHardware(force = false) {
   if (!hwCache || force) {
@@ -107,7 +111,7 @@ handle('secret:status', () => ({ gemini: secrets.has('gemini'), encryptionAvaila
 handle('secret:setGemini', key => { secrets.set('gemini', key); return true; });
 handle('secret:clearGemini', () => { secrets.clear('gemini'); return true; });
 handle('net:log', () => net.log);
-handle('update:status', () => updater.status());
+handle('update:status', () => ({ ...updater.status(), restarting: restartingForUpdate }));
 handle('update:check', () => updater.check());
 handle('update:install', () => updater.install());
 handle('device:info', () => ({ id: settings.device.id, name: settings.device.name || os.hostname(), hostname: os.hostname(), platform: process.platform }));
@@ -157,6 +161,7 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
+  diag(`start${process.argv.includes('--updated') ? ' after update' : ''}`);
   settings = config.load(configFile);
   if (!settings.device.id) { // one-time identity for this PC; used later by multi-device features, never sent anywhere today
     settings.device.id = crypto.randomUUID();
@@ -184,11 +189,17 @@ app.whenReady().then(() => {
   // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).
   setTimeout(async () => {
     if (!settings.updates.autoCheck || !app.isPackaged) return;
-    if ((await updater.check()).status === 'ready' && !anyMining()) updater.install();
+    if ((await updater.check()).status !== 'ready' || anyMining()) return;
+    // Say so on screen first: an app that silently vanishes looks like a crash.
+    restartingForUpdate = true;
+    diag(`updating to ${updater.status().latest} at launch`);
+    setTimeout(() => updater.install(), 5000);
   }, localFolder ? 3000 : 15000);
   // Local builds are a file read, so check every minute; GitHub every 6 hours.
   setInterval(autoCheck, localFolder ? 60 * 1000 : 6 * 60 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { stopAll(); updater?.installOnQuit(); });
+app.on('will-quit', () => { stopAll(); if (updater?.installOnQuit()) diag('installing update on close'); diag('quit'); });
+app.on('render-process-gone', (_e, _w, d) => diag(`window process gone: ${d.reason} (${d.exitCode})`));
+app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') diag(`${d.type} process gone: ${d.reason} (${d.exitCode})`); });

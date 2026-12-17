@@ -17,6 +17,13 @@
     <div class="sidebar-foot">Your hardware. Your crypto.<br>Your control.</div>
   </aside>
 
+  <div class="updating" id="updating" hidden>
+    <div class="card">
+      <h2>Updating BEAM Miner</h2>
+      <p id="updating-text">A new verified version is installing.</p>
+      <p class="muted small">It closes now and reopens by itself in about 20 seconds. You don't need to do anything. Please don't open it again until it reappears.</p>
+    </div>
+  </div>
   <main>
     <header class="topbar">
       <h1 id="page-title">Dashboard</h1>
@@ -40,8 +47,8 @@
         </div>
 
         <div class="grid g4">
-          <div class="card stat"><div class="label">Mining</div><div class="value muted-v">Idle</div><div class="sub">Engines arrive in Phase 2</div></div>
-          <div class="card stat"><div class="label">Hashrate</div><div class="value muted-v">—</div><div class="sub">No engine running</div></div>
+          <div class="card stat"><div class="label">Mining</div><div class="value muted-v" id="d-mining">Idle</div><div class="sub" id="d-mining-sub"><a href="#mining">Start from the Mining page</a></div></div>
+          <div class="card stat"><div class="label">Hashrate</div><div class="value muted-v" id="d-hash">—</div><div class="sub" id="d-hash-sub">No engine running</div></div>
           <div class="card stat"><div class="label">Estimated revenue</div><div class="value muted-v">—</div><div class="sub">Estimate, never money earned · Phase 3</div></div>
           <div class="card stat"><div class="label">Confirmed rewards</div><div class="value muted-v">—</div><div class="sub">From pool APIs · Phase 4</div></div>
         </div>
@@ -76,7 +83,7 @@
               <li class="done">Safe default limits and settings</li>
               <li class="done">Encrypted API key storage (Windows DPAPI)</li>
               <li class="done">Network lockdown with a visible connection log</li>
-              <li>Mining engines, verified downloads, pools: Phase 2</li>
+              <li class="done">CPU and NVIDIA GPU mining with verified engines</li>
               <li>Profitability engine and auto-switching: Phase 3</li>
               <li>BEAM Intelligence (Gemini): Phase 3</li>
               <li>Wallets and payout tracking: Phase 4</li>
@@ -98,7 +105,7 @@
         <div class="card"><h3>Graphics</h3><div id="hw-gpus"></div></div>
         <div class="card">
           <h3>Mining compatibility</h3>
-          <p class="muted small">Based on detected hardware. Each one will be confirmed by a real benchmark before it is offered (Phase 2).</p>
+          <p class="muted small">Based on detected hardware. Each one will be confirmed by a real benchmark before it is offered (planned).</p>
           <table class="table" id="hw-caps"><thead><tr><th>Algorithm</th><th>Coins</th><th>Device</th><th>Status</th><th>Why</th><th>Engine</th></tr></thead><tbody></tbody></table>
         </div>
       </section>
@@ -126,7 +133,7 @@
             <table class="table"><thead><tr><th>Component</th><th>Fee</th><th>Goes to</th></tr></thead><tbody>
               <tr><td>BEAM Miner</td><td>0%</td><td>Nobody</td></tr>
               <tr><td>XMRig official binaries</td><td>1% minimum</td><td>XMRig developers (built into their release)</td></tr>
-              <tr><td>Mining pools</td><td>Pool-specific</td><td>Shown per pool in Phase 2</td></tr>
+              <tr><td>Mining pools</td><td>Pool-specific</td><td>Shown on the Mining page before you start</td></tr>
             </tbody></table>
           </div>
         </div>

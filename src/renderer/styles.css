@@ -132,3 +132,6 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .form label.toggle { flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; }
 .form label.toggle input { margin-top: 3px; }
+.updating { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(5, 5, 10, .88); }
+.updating .card { max-width: 440px; border-color: rgba(212, 175, 106, .45); }
+.updating h2 { color: var(--accent-soft); }

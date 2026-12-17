@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.7] to [0.2.11] - 2026-12-17
+### Fixed
+- The app looked like it crashed while updating: at launch it closed silently to install an update, and reopening it mid-install got it closed again. It now shows an "Updating BEAM Miner" notice first and reopens by itself as the new version.
+- The Dashboard still said mining engines arrive in Phase 2. Its Mining and Hashrate cards are now live.
+### Added
+- beam.log next to settings.json: plain-text start, update, quit and crash events (no addresses or keys), for diagnosing reports like this one.
+
 ## [0.2.6] - 2026-12-17
 ### Added
 - NVIDIA GPU mining through XMRig's official CUDA plugin 6.22.1 (GPL-3.0, CUDA 12.9 build). It's downloaded on demand with its SHA-256 pinned, and mines KawPow on MoneroOcean, paid in XMR. Tested on an RTX 4070 Ti SUPER at about 38 MH/s, 284 W.

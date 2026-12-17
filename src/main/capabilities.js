@@ -53,7 +53,7 @@ function assessCpuAlgo(algo, hw) {
       status = 'limited';
       reasons.push('No hardware AES (AES-NI) detected: RandomX will run with software AES (slower).');
     } else if (hw.cpu?.aes == null) {
-      reasons.push('Hardware AES could not be read from Windows; the Phase 2 benchmark will confirm it.');
+      reasons.push('Hardware AES could not be read from Windows; XMRig reports it when mining starts.');
     }
   }
   if (!reasons.length) reasons.push('CPU meets the requirements.');
@@ -121,7 +121,7 @@ function recommendations(hw, caps) {
     else out.push(`${gpu.name}: no supported GPU workload yet. You can still use CPU mining and every other part of the app.`);
   }
   if (!hw.gpus?.length) out.push('No dedicated GPU detected. CPU-only mining is fully supported.');
-  out.push('Nothing mines until you explicitly start it. Mining engines arrive in Phase 2.');
+  out.push('Nothing mines until you start it on the Mining page.');
   return out;
 }
 

@@ -23,7 +23,7 @@ Mining, pools, profitability, BEAM Intelligence, wallets and payouts, analytics,
 ## Known issues
 - CPU temperature isn't readable on most Windows PCs without a kernel sensor driver (deliberately not installed). The app shows "not readable" instead.
 - AMD GPUs: detected, but there's no live telemetry yet.
-- Windows doesn't report AES-NI through WMI; the Phase 2 benchmark will confirm it.
+- Windows doesn't report AES-NI through WMI; XMRig reports it when mining starts.
 - No paid code-signing certificate, so Windows SmartScreen warns on first install ("More info" → "Run anyway"). Verify the download with the signed checksums instead ([how](docs/BUILD.md#verify-a-download)).
 - Electron 45 marks the synchronous `safeStorage` API as deprecated; migration is tracked.
 

@@ -251,6 +251,11 @@ function renderMining({ cpu, gpu }) {
   const parts = [cpu, gpu].filter(m => m.running).map(m => fmtHr(m.stats?.hashrate?.[0]));
   $('#mining-pill-text').textContent = on ? `Mining · ${parts.join(' + ')}` : 'Not mining';
   $('#mining-pill .dot').className = `dot ${on ? 'dot-ok' : 'dot-idle'}`;
+  $('#d-mining').textContent = on ? 'Mining' : 'Idle';
+  $('#d-mining').className = `value ${on ? 'ok-v' : 'muted-v'}`;
+  $('#d-mining-sub').textContent = on ? [cpu.running && 'CPU', gpu.running && 'GPU'].filter(Boolean).join(' + ') : 'Start from the Mining page';
+  $('#d-hash').textContent = on ? parts.join(' + ') : '—';
+  $('#d-hash-sub').textContent = on ? `${(cpu.stats?.sharesGood ?? 0) + (gpu.stats?.sharesGood ?? 0)} accepted shares` : 'No engine running';
   if ($('#page-mining').hidden) return;
   $('#mine-start').hidden = on;
   $('#mine-stop').hidden = !on;
@@ -393,6 +398,10 @@ function renderUpdate(u) {
     u.source === 'local' ? el('div', { class: 'sub', text: 'Update source: local developer build folder (signed builds only).' }) : '');
   $('#update-install').hidden = u.status !== 'ready';
   $('#update-pill').hidden = u.status !== 'ready';
+  if (u.restarting) {
+    $('#updating-text').textContent = `Installing version ${u.latest} (verified with the BEAM signature).`;
+    $('#updating').hidden = false;
+  }
 }
 
 // ---------- Boot ----------
@@ -431,6 +440,8 @@ async function boot() {
 
   tick();
   setInterval(tick, 2000);
+  // Own fast loop, so the 'Updating' notice shows before the app closes for an update.
+  setInterval(async () => { const u = await window.beam.updateStatus(); if (u.restarting) renderUpdate(u); }, 700);
 }
 
 boot();
