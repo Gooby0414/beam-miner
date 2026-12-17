@@ -15,8 +15,8 @@ const http = require('node:http');
 // Both pools mine Monero (RandomX). Terms read from each pool's own API on 2026-12-17.
 const POOLS = {
   XMR: {
-    name: 'MoneroOcean', url: 'gulf.moneroocean.stream:10128', coin: 'XMR',
-    fee: '0% pool fee',
+    name: 'MoneroOcean', url: 'gulf.moneroocean.stream:10128', gpuUrl: 'gulf.moneroocean.stream:10128', coin: 'XMR',
+    fee: '0% pool fee (GPU mines KawPow coins, paid out in XMR)',
     payout: 'Paid in XMR. Minimum 0.003 XMR once you lower it on the pool dashboard (default 0.3 XMR). Withdrawal fee up to 0.0004 XMR.',
     // Monero standard (4...) or subaddress (8...), 95 base58 characters.
     // shortcut: format check only, no Keccak checksum; the pool rejects a bad address at login and we show that error.
@@ -26,7 +26,8 @@ const POOLS = {
     source: 'https://api.moneroocean.stream/config',
   },
   BTC: {
-    name: 'unMineable', url: 'rx.unmineable.com:3333', coin: 'BTC',
+    name: 'unMineable', url: 'rx.unmineable.com:3333', gpuUrl: null, // unMineable dropped KawPow: kp.unmineable.com no longer resolves (checked 2026-12-17)
+    coin: 'BTC',
     fee: '1% pool fee; the pool converts the mined XMR to BTC',
     payout: 'Paid in BTC (works with a Robinhood BTC deposit address). Minimum 0.00075 BTC, which takes a long time on one CPU.',
     address: /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$|^(bc1)[0-9A-Za-z]{39,59}$/, // unMineable's own regex for BTC
@@ -39,8 +40,10 @@ const POOLS = {
 /** Which payout coin an address belongs to, or null. */
 const coinFor = address => Object.keys(POOLS).find(c => POOLS[c].address.test(address)) ?? null;
 
-function buildConfig({ address, worker, threads, port, token }) {
+/** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
+function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token }) {
   const pool = POOLS[coinFor(address)];
+  const gpu = device === 'gpu';
   return {
     autosave: false,
     background: false,
@@ -48,15 +51,15 @@ function buildConfig({ address, worker, threads, port, token }) {
     'donate-level': 1, // XMRig's minimum in official builds; goes to the XMRig developers, disclosed in the app
     'print-time': 30,
     http: { enabled: true, host: '127.0.0.1', port, 'access-token': token, restricted: true },
-    cpu: { enabled: true, 'huge-pages': true, priority: 1, rx: Array(threads).fill(-1) }, // priority 1 = below normal, keeps the PC responsive
+    cpu: gpu ? { enabled: false } : { enabled: true, 'huge-pages': true, priority: 1, rx: Array(threads).fill(-1) }, // priority 1 = below normal, keeps the PC responsive
     opencl: false,
-    cuda: false,
+    cuda: gpu ? { enabled: true, loader: cudaLoader } : false,
     'pause-on-battery': true,
-    pools: [{ url: pool.url, user: pool.user(address, worker), pass: pool.pass(worker), keepalive: true, tls: false, algo: 'rx/0' }],
+    pools: [{ url: gpu ? pool.gpuUrl : pool.url, user: pool.user(address, worker), pass: pool.pass(worker), keepalive: true, tls: false, algo: gpu ? 'kawpow' : 'rx/0' }],
   };
 }
 
-function createMiner({ exePath, workDir, onEvent = () => {} }) {
+function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEvent = () => {} }) {
   let child = null;
   let want = false;      // user asked for mining to run
   let opts = null;
@@ -115,13 +118,15 @@ function createMiner({ exePath, workDir, onEvent = () => {} }) {
     api = { port: 40000 + crypto.randomInt(20000), token: crypto.randomBytes(24).toString('hex') };
     const cfgPath = path.join(workDir, 'xmrig-config.json');
     fs.mkdirSync(workDir, { recursive: true });
-    fs.writeFileSync(cfgPath, JSON.stringify(buildConfig({ ...opts, ...api }), null, 2));
+    fs.writeFileSync(cfgPath, JSON.stringify(buildConfig({ ...opts, ...api, device, cudaLoader }), null, 2));
     error = null;
     stats = null;
-    child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true });
+    // The CUDA plugin's own DLLs (nvrtc) sit next to it; Windows only finds them through PATH.
+    const env = cudaLoader ? { ...process.env, PATH: `${path.dirname(cudaLoader)};${process.env.PATH}` } : process.env;
+    child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true, env });
     fs.writeFileSync(pidFile, String(child.pid));
     startedAt = startedAt ?? new Date().toISOString();
-    addLog(`[BEAM] Started XMRig (pid ${child.pid}) with ${opts.threads} threads → ${POOLS[opts.coin].name} ${POOLS[opts.coin].url}`);
+    addLog(`[BEAM] Started XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU (KawPow)' : `${opts.threads} CPU threads (RandomX)`} → ${POOLS[opts.coin].name} ${device === 'gpu' ? POOLS[opts.coin].gpuUrl : POOLS[opts.coin].url}`);
     let buf = '';
     const onData = d => {
       buf += d.toString();
@@ -131,7 +136,7 @@ function createMiner({ exePath, workDir, onEvent = () => {} }) {
         if (!l.trim()) continue;
         addLog(l);
         // Pool errors (e.g. a rejected payout address) look like: net  host:port error: "message", code: -1
-        const poolErr = l.match(/\bnet\s+\S+ error: "(.+?)"/);
+        const poolErr = l.match(/\bnet\s+\S+ (?:DNS )?error: "(.+?)"/);
         if (poolErr) error = `Pool said: ${poolErr[1]}`;
         else if (/\baccepted \(/.test(l)) error = null;
       }
@@ -163,7 +168,8 @@ function createMiner({ exePath, workDir, onEvent = () => {} }) {
   function start({ address, worker, threads }) {
     const coin = coinFor(address);
     if (!coin) throw new Error('That is not a Monero (XMR) or Bitcoin (BTC) receiving address. Paste the address exactly, with no spaces.');
-    if (!Number.isInteger(threads) || threads < 1) throw new Error('Thread count must be at least 1.');
+    if (device === 'cpu' && (!Number.isInteger(threads) || threads < 1)) throw new Error('Thread count must be at least 1.');
+    if (device === 'gpu' && !POOLS[coin].gpuUrl) throw new Error(`GPU mining pays out in XMR only for now: ${POOLS[coin].name} has no GPU algorithm the open-source engine supports. Use an XMR address for GPU, or CPU-mine to BTC.`);
     if (child) return;
     killStray();
     opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads };
@@ -193,8 +199,8 @@ function createMiner({ exePath, workDir, onEvent = () => {} }) {
 }
 
 function poolInfo(coin) {
-  const { name, url, fee, payout, dashboard, source } = POOLS[coin];
-  return { coin, name, url, fee, payout, dashboard, source };
+  const { name, url, gpuUrl, fee, payout, dashboard, source } = POOLS[coin];
+  return { coin, name, url, gpuUrl, fee, payout, dashboard, source };
 }
 
 module.exports = { createMiner, buildConfig, coinFor, poolInfo, POOLS };

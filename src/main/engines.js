@@ -15,6 +15,7 @@ const { promisify } = require('node:util');
 const net = require('./net');
 
 const XMRIG = {
+  id: 'xmrig',
   name: 'XMRig',
   version: '6.27.0',
   license: 'GPL-3.0',
@@ -25,13 +26,26 @@ const XMRIG = {
   exe: path.join('xmrig-6.27.0', 'xmrig.exe'),
 };
 
+// NVIDIA GPU support: XMRig's official CUDA plugin (a DLL that xmrig.exe loads). CUDA 12.9 build needs driver 576+.
+const XMRIG_CUDA = {
+  id: 'xmrig-cuda',
+  name: 'XMRig CUDA plugin',
+  version: '6.22.1',
+  license: 'GPL-3.0',
+  fee: 'None of its own (the XMRig 1% donation covers GPU mining too)',
+  url: 'https://github.com/xmrig/xmrig-cuda/releases/download/v6.22.1/xmrig-cuda-6.22.1-cuda12_9-win64.zip',
+  // From https://github.com/xmrig/xmrig-cuda/releases/download/v6.22.1/SHA256SUMS
+  sha256: 'bc7a2fcee616b310c91d07f285a6a9f2d80257b365a339fe2f80bbf3da5567bd',
+  exe: path.join('xmrig-cuda-6.22.1', 'xmrig-cuda.dll'),
+};
+
 const sha256File = file => new Promise((resolve, reject) => {
   const h = crypto.createHash('sha256');
   fs.createReadStream(file).on('data', d => h.update(d)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
 });
 
 function createEngines(baseDir, engine = XMRIG) {
-  const dir = path.join(baseDir, 'engines', 'xmrig', engine.version);
+  const dir = path.join(baseDir, 'engines', engine.id, engine.version);
   const exePath = path.join(dir, engine.exe);
   const pinFile = path.join(dir, 'installed.json'); // hash of xmrig.exe recorded right after verified extraction
   let busy = false;
@@ -79,7 +93,7 @@ function createEngines(baseDir, engine = XMRIG) {
 
   /** Opens an elevated PowerShell (Windows shows a UAC prompt the user must approve) that excludes only this engine folder from Defender. */
   function requestDefenderExclusion() {
-    const folder = path.dirname(dir); // engines\xmrig, so future XMRig versions are covered too
+    const folder = path.join(baseDir, 'engines'); // all engines and their future versions
     const inner = `Add-MpPreference -ExclusionPath '${folder.replace(/'/g, "''")}'`;
     const encoded = Buffer.from(inner, 'utf16le').toString('base64');
     spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
@@ -89,4 +103,4 @@ function createEngines(baseDir, engine = XMRIG) {
   return { status, install, requestDefenderExclusion, dir };
 }
 
-module.exports = { createEngines, XMRIG, sha256File };
+module.exports = { createEngines, XMRIG, XMRIG_CUDA, sha256File };

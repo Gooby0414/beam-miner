@@ -221,7 +221,7 @@ async function tick() {
 }
 
 // ---------- Mining ----------
-const fmtHr = h => (h == null ? '—' : h >= 1000 ? `${(h / 1000).toFixed(2)} kH/s` : `${h.toFixed(0)} H/s`);
+const fmtHr = h => (h == null ? '—' : h >= 1e6 ? `${(h / 1e6).toFixed(2)} MH/s` : h >= 1000 ? `${(h / 1000).toFixed(2)} kH/s` : `${h.toFixed(0)} H/s`);
 const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
 const ipcMsg = err => err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -230,44 +230,57 @@ async function renderEngine() {
   kv($('#engine-kv'), [['Engine', `${e.name} ${e.version}`], ['License', e.license], ['Fee', e.fee],
     ['Status', { ready: 'Installed and verified', 'not-installed': 'Not installed', blocked: 'Blocked by antivirus', removed: 'Removed by antivirus', tampered: 'Changed since install' }[e.state] ?? e.state],
     ['Folder', e.dir]]);
-  $('#engine-msg').textContent = e.message ?? '';
-  $('#engine-install').hidden = e.state === 'ready';
-  $('#engine-allow').hidden = !['blocked', 'removed'].includes(e.state);
-  $('#mine-start').disabled = e.state !== 'ready';
+  if (e.cuda) $('#engine-kv').append(el('dt', { text: 'GPU engine' }), el('dd', { text: `${e.cuda.name} ${e.cuda.version}: ${e.cuda.state === 'ready' ? 'installed and verified' : e.cuda.state}` }));
+  $('#use-gpu-row').hidden = !e.cuda;
+  const ready = e.state === 'ready' && (!e.cuda || e.cuda.state === 'ready');
+  $('#engine-msg').textContent = e.message ?? e.cuda?.message ?? '';
+  $('#engine-install').hidden = ready;
+  $('#engine-allow').hidden = ![e.state, e.cuda?.state].some(x => ['blocked', 'removed'].includes(x));
+  $('#mine-start').disabled = !ready;
   return e;
 }
 
-function renderMining(m) {
-  const on = m.running;
-  $('#mining-pill-text').textContent = on ? (m.stats?.hashrate?.[0] ? `Mining · ${fmtHr(m.stats.hashrate[0])}` : 'Mining · starting') : 'Not mining';
+function renderLog(pre, lines) {
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+  pre.textContent = lines.length ? lines.join('\n') : 'Nothing yet.';
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function renderMining({ cpu, gpu }) {
+  const on = cpu.running || gpu.running;
+  const parts = [cpu, gpu].filter(m => m.running).map(m => fmtHr(m.stats?.hashrate?.[0]));
+  $('#mining-pill-text').textContent = on ? `Mining · ${parts.join(' + ')}` : 'Not mining';
   $('#mining-pill .dot').className = `dot ${on ? 'dot-ok' : 'dot-idle'}`;
   if ($('#page-mining').hidden) return;
   $('#mine-start').hidden = on;
   $('#mine-stop').hidden = !on;
-  if (m.error) $('#mine-msg').textContent = m.error;
-  const s = m.stats;
-  $('#m-hr').textContent = fmtHr(s?.hashrate?.[0]);
-  $('#m-hr-sub').textContent = on ? `60 s avg ${fmtHr(s?.hashrate?.[1])} · ${m.threads} threads` : 'Not mining';
-  $('#m-shares').textContent = s ? `${s.sharesGood}` : '—';
-  $('#m-shares-sub').textContent = s ? `${s.sharesTotal - s.sharesGood} rejected${s.avgTime ? ` · one every ${s.avgTime}s` : ''}` : '';
-  $('#m-pool').textContent = m.pool ? `${m.pool.name} → ${m.pool.coin}` : '—';
-  $('#m-pool-sub').textContent = m.pool ? `${m.pool.fee}${s?.ping != null ? ` · ping ${s.ping} ms` : ''}` : '';
-  $('#m-up').textContent = s ? fmtDur(s.uptime) : '—';
-  $('#m-up-sub').textContent = s?.hugePages ? `huge pages ${s.hugePages[0]}/${s.hugePages[1]}` : '';
-  $('#m-payout').textContent = m.pool ? `${m.pool.name}: ${m.pool.payout} Check your balance at ${m.pool.dashboard}` : '';
-  const pre = $('#m-log');
-  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-  pre.textContent = m.log.length ? m.log.join('\n') : 'Nothing yet.';
-  if (atBottom) pre.scrollTop = pre.scrollHeight;
+  const err = [cpu.error && `CPU: ${cpu.error}`, gpu.error && `GPU: ${gpu.error}`].filter(Boolean).join(' · ');
+  if (err) $('#mine-msg').textContent = err;
+  for (const [k, m, extra] of [['cpu', cpu, m => `${m.threads} threads`], ['gpu', gpu, () => 'NVIDIA']]) {
+    const s = m.stats;
+    $(`#m-${k}`).textContent = m.running ? fmtHr(s?.hashrate?.[0]) : '—';
+    $(`#m-${k}-sub`).textContent = m.running ? `60 s avg ${fmtHr(s?.hashrate?.[1])} · ${extra(m)}${s ? ` · ${fmtDur(s.uptime)}` : ''}` : 'Off';
+    renderLog($(`#m-log-${k}`), m.log);
+  }
+  const good = (cpu.stats?.sharesGood ?? 0) + (gpu.stats?.sharesGood ?? 0);
+  const total = (cpu.stats?.sharesTotal ?? 0) + (gpu.stats?.sharesTotal ?? 0);
+  $('#m-shares').textContent = on ? `${good}` : '—';
+  $('#m-shares-sub').textContent = on ? `${total - good} rejected` : '';
+  const pool = cpu.pool ?? gpu.pool;
+  $('#m-pool').textContent = on && pool ? `${pool.name} → ${pool.coin}` : '—';
+  $('#m-pool-sub').textContent = on && pool ? pool.fee : '';
+  $('#m-payout').textContent = on && pool ? `${pool.name}: ${pool.payout} Check your balance at ${pool.dashboard}` : '';
 }
 
 function wireMining() {
   const form = $('#mine-form');
   if (CONFIG.mining?.address) form.address.value = CONFIG.mining.address;
   if (CONFIG.mining?.worker) form.worker.value = CONFIG.mining.worker;
+  form.useCpu.checked = CONFIG.mining?.useCpu ?? true;
+  form.useGpu.checked = CONFIG.mining?.useGpu ?? true;
   $('#engine-install').addEventListener('click', async () => {
     $('#engine-install').disabled = true;
-    $('#engine-msg').textContent = 'Downloading XMRig and checking its SHA-256…';
+    $('#engine-msg').textContent = 'Downloading the engines and checking their SHA-256…';
     let failed = null;
     try { await window.beam.installEngine(); } catch (err) { failed = ipcMsg(err); }
     $('#engine-install').disabled = false;
@@ -283,7 +296,7 @@ function wireMining() {
     ev.preventDefault();
     $('#mine-msg').textContent = 'Starting…';
     try {
-      const m = await window.beam.startMining({ address: form.address.value.trim(), worker: form.worker.value.trim() });
+      const m = await window.beam.startMining({ address: form.address.value.trim(), worker: form.worker.value.trim(), useCpu: form.useCpu.checked, useGpu: form.useGpu.checked && !$('#use-gpu-row').hidden });
       $('#mine-msg').textContent = '';
       renderMining(m);
     } catch (err) { $('#mine-msg').textContent = ipcMsg(err); }

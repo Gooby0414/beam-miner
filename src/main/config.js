@@ -23,6 +23,8 @@ const SCHEMA = {
   'updates.localFolder': { type: 'string', maxLength: 260, def: null, nullable: true, readonly: true },
   'mining.address': { type: 'string', maxLength: 128, def: null, nullable: true }, // receiving address only
   'mining.worker': { type: 'string', maxLength: 32, def: null, nullable: true },
+  'mining.useCpu': { type: 'boolean', def: true },
+  'mining.useGpu': { type: 'boolean', def: true },
   'device.name': { type: 'string', maxLength: 64, def: null, nullable: true },
   'device.id': { type: 'uuid', def: null, nullable: true, readonly: true }, // set once by the app
 };

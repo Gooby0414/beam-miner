@@ -27,7 +27,8 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [x] Process supervisor: start/stop, crash restart with backoff, log viewer (pause/resume still to do)
 - [x] Temperature guard (stops above the CPU limit where Windows reports temperature)
 - [ ] Benchmark per algorithm, results stored
-- [ ] xmrig-cuda (NVIDIA) and OpenCL (AMD) GPU mining
+- [x] xmrig-cuda (NVIDIA) GPU mining: KawPow via MoneroOcean, paid in XMR
+- [ ] OpenCL (AMD) GPU mining; a GPU route that pays BTC (unMineable dropped KawPow)
 - [x] Defender guidance (user-approved exclusion of the engine folder only, never silent)
 
 ## Phase 3: Profitability engine + BEAM Intelligence

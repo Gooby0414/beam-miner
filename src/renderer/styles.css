@@ -130,5 +130,5 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .small-value { font-size: 17px !important; }
 .log { margin: 0; max-height: 320px; overflow: auto; background: #030306; border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 12px/1.5 "Geist Mono", Consolas, monospace; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
-.form label.toggle { flex-direction: row; align-items: flex-start; gap: 10px; }
+.form label.toggle { flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; }
 .form label.toggle input { margin-top: 3px; }

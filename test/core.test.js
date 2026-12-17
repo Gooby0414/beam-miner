@@ -202,3 +202,14 @@ test('miner: payout address picks the pool; config is plain and local-only', () 
   assert.equal(c.cpu.rx.length, 4);
   assert.equal(buildConfig({ address: xmr, worker: 'pc', threads: 1, port: 1, token: 't' }).pools[0].url, 'gulf.moneroocean.stream:10128');
 });
+
+test('miner: GPU config mines KawPow through the CUDA plugin, CPU off; BTC has no GPU route', () => {
+  const { buildConfig, createMiner } = require('../src/main/miner');
+  const xmr = '4' + 'A'.repeat(94);
+  const c = buildConfig({ device: 'gpu', address: xmr, worker: 'pc', cudaLoader: 'C:\\e\\xmrig-cuda.dll', port: 1, token: 't' });
+  assert.equal(c.cpu.enabled, false);
+  assert.deepEqual(c.cuda, { enabled: true, loader: 'C:\\e\\xmrig-cuda.dll' });
+  assert.equal(c.pools[0].algo, 'kawpow');
+  const m = createMiner({ device: 'gpu', exePath: 'x', workDir: require('node:os').tmpdir() });
+  assert.throws(() => m.start({ address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc' }), /XMR only/);
+});

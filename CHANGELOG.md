@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-17
+### Added
+- NVIDIA GPU mining through XMRig's official CUDA plugin 6.22.1 (GPL-3.0, CUDA 12.9 build). It's downloaded on demand with its SHA-256 pinned, and mines KawPow on MoneroOcean, paid in XMR. Tested on an RTX 4070 Ti SUPER at about 38 MH/s, 284 W.
+- CPU and GPU switches on the Mining page. Each runs as its own visible xmrig.exe with its own stats, output and crash restarts.
+- GPU temperature guard: GPU mining stops above the GPU limit in Settings.
+### Notes
+- GPU payout to BTC isn't possible yet: unMineable no longer runs KawPow (kp.unmineable.com stopped resolving). A BTC address mines with the CPU only.
+
 ## [0.2.3] - 2026-12-17
 ### Added
 - CPU mining (Phase 2, first part). XMRig 6.27.0 is downloaded on demand from its official GitHub release and checked against its published SHA-256 before extraction. Its exe hash is re-checked before every start.

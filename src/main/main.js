@@ -15,7 +15,7 @@ const config = require('./config');
 const { createStore } = require('./secrets');
 const net = require('./net');
 const { createUpdater } = require('./updater');
-const { createEngines } = require('./engines');
+const { createEngines, XMRIG_CUDA } = require('./engines');
 const { createMiner } = require('./miner');
 const os = require('node:os');
 const crypto = require('node:crypto');
@@ -30,7 +30,10 @@ let secrets;
 let hwCache = null;
 let updater;
 let engines;
-let miner;
+let cudaEngine;
+const miners = { cpu: null, gpu: null };
+const anyMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
+const stopAll = reason => { miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
 let sleepBlock = null;
 
 async function getHardware(force = false) {
@@ -109,29 +112,43 @@ handle('update:check', () => updater.check());
 handle('update:install', () => updater.install());
 handle('device:info', () => ({ id: settings.device.id, name: settings.device.name || os.hostname(), hostname: os.hostname(), platform: process.platform }));
 handle('app:openData', () => shell.openPath(dataDir));
-handle('engine:status', () => engines.status());
-handle('engine:install', () => engines.install());
+const hasNvidia = async () => (await getHardware()).hw.gpus.some(g => g.vendor === 'nvidia');
+handle('engine:status', async () => ({ ...(await engines.status()), cuda: (await hasNvidia()) ? await cudaEngine.status() : null }));
+handle('engine:install', async () => {
+  const s = await engines.status();
+  if (s.state !== 'ready') await engines.install();
+  if (await hasNvidia() && (await cudaEngine.status()).state !== 'ready') await cudaEngine.install();
+});
 handle('engine:allowDefender', () => engines.requestDefenderExclusion());
-handle('miner:status', () => miner?.status() ?? { running: false, log: [] });
-handle('miner:start', async ({ address, worker }) => {
+const idle = { running: false, want: false, log: [] };
+handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }));
+handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {
+  if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
   const eng = await engines.status();
   if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
-  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null });
+  const cuda = useGpu ? await cudaEngine.status() : null;
+  if (useGpu && cuda.state !== 'ready') throw new Error(cuda.message ?? 'Install the GPU engine first (Download button above).');
+  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null, 'mining.useCpu': Boolean(useCpu), 'mining.useGpu': Boolean(useGpu) });
   config.save(configFile, settings);
   const { recommendedLimits } = await getHardware();
   const threads = settings.limits.cpuThreads ?? recommendedLimits.cpuThreads;
-  miner = miner?.exePath === eng.exePath ? miner : Object.assign(createMiner({ exePath: eng.exePath, workDir: path.join(dataDir, 'mining'), onEvent: miningChanged }), { exePath: eng.exePath });
-  miner.start({ address, worker, threads });
-  const pool = miner.status().pool;
-  net.record({ method: 'STRATUM', url: `stratum+tcp://${pool.url}`, purpose: `Mining pool ${pool.name} (XMRig connects directly)`, action: 'allowed' });
-  return miner.status();
+  const run = (device, extra) => {
+    miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(dataDir, 'mining', device), onEvent: miningChanged, ...extra });
+    miners[device].start({ address, worker, threads });
+    const pool = miners[device].status().pool;
+    net.record({ method: 'STRATUM', url: `stratum+tcp://${device === 'gpu' ? pool.gpuUrl : pool.url}`, purpose: `Mining pool ${pool.name}, ${device.toUpperCase()} (XMRig connects directly)`, action: 'allowed' });
+  };
+  // Validate the GPU route before starting anything, so a BTC address doesn't leave the CPU half started.
+  if (useGpu && !miners.gpu?.status().want) run('gpu', { cudaLoader: cuda.exePath });
+  if (useCpu && !miners.cpu?.status().want) run('cpu', {});
+  return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle };
 });
-handle('miner:stop', () => { miner?.stop(); return miner?.status(); });
+handle('miner:stop', () => { stopAll(); return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }; });
 
 // Keep Windows awake while mining (the screen may still turn off), and stop XMRig with the app.
-function miningChanged(evt) {
-  if (evt === 'started' && sleepBlock === null) sleepBlock = powerSaveBlocker.start('prevent-app-suspension');
-  if (evt === 'stopped' && sleepBlock !== null) { powerSaveBlocker.stop(sleepBlock); sleepBlock = null; }
+function miningChanged() {
+  if (anyMining() && sleepBlock === null) sleepBlock = powerSaveBlocker.start('prevent-app-suspension');
+  if (!anyMining() && sleepBlock !== null) { powerSaveBlocker.stop(sleepBlock); sleepBlock = null; }
 }
 
 app.on('second-instance', () => {
@@ -150,13 +167,16 @@ app.whenReady().then(() => {
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
   engines = createEngines(dataDir);
-  createMiner({ exePath: null, workDir: path.join(dataDir, 'mining') }).killStray(); // an XMRig left over from a crash
-  // Temperature guard: stop mining above the user's CPU limit (only where Windows reports CPU temperature).
+  cudaEngine = createEngines(dataDir, XMRIG_CUDA);
+  for (const d of ['mining', 'mining/cpu', 'mining/gpu']) createMiner({ exePath: null, workDir: path.join(dataDir, d) }).killStray(); // XMRig left over from a crash
+  // Temperature guard: stop CPU or GPU mining above the user's limits (CPU only where Windows reports its temperature).
   setInterval(async () => {
-    if (!miner?.status().want) return;
+    if (!anyMining()) return;
     const { hw } = await getHardware();
-    const t = (await hardware.telemetry(hw.cpu.tempAvailable)).cpu.tempC;
-    if (t != null && t > settings.limits.cpuMaxTempC) miner.stop(`Stopped: CPU reached ${Math.round(t)} °C, above your ${settings.limits.cpuMaxTempC} °C limit.`);
+    const t = await hardware.telemetry(hw.cpu.tempAvailable);
+    if (miners.cpu?.status().want && t.cpu.tempC != null && t.cpu.tempC > settings.limits.cpuMaxTempC) miners.cpu.stop(`Stopped: CPU reached ${Math.round(t.cpu.tempC)} °C, above your ${settings.limits.cpuMaxTempC} °C limit.`);
+    const g = Math.max(...t.nvidia.map(n => n.tempC ?? 0));
+    if (miners.gpu?.status().want && g > settings.limits.gpuMaxTempC) miners.gpu.stop(`Stopped: GPU reached ${g} °C, above your ${settings.limits.gpuMaxTempC} °C limit.`);
   }, 15000);
   const localFolder = settings.updates.localFolder;
   updater = createUpdater(app, VERSION, { localFolder });
@@ -164,11 +184,11 @@ app.whenReady().then(() => {
   // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).
   setTimeout(async () => {
     if (!settings.updates.autoCheck || !app.isPackaged) return;
-    if ((await updater.check()).status === 'ready' && !miner?.status().want) updater.install();
+    if ((await updater.check()).status === 'ready' && !anyMining()) updater.install();
   }, localFolder ? 3000 : 15000);
   // Local builds are a file read, so check every minute; GitHub every 6 hours.
   setInterval(autoCheck, localFolder ? 60 * 1000 : 6 * 60 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { miner?.stop(); updater?.installOnQuit(); });
+app.on('will-quit', () => { stopAll(); updater?.installOnQuit(); });
