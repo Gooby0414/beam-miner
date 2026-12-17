@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 ### Fixed
-- Garbled characters in the app ("Â·", "Â°C", "â€”") from a bad text-encoding round-trip in v0.2.0; a test now guards against it.
+- Garbled characters in the app (middle dots, degree signs, dashes and ellipses showed as junk) from a bad text-encoding round-trip in v0.2.0; a test now guards against it.
 
 ### Changed
 - Phase numbers match the public roadmap: Profitability + Intelligence = 3, Wallets & Payouts = 4, Advanced = 5, Windows release = 6, macOS = 7.
