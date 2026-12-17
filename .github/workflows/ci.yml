@@ -20,7 +20,7 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run dist
       - run: npm run checksums   # unsigned in CI: the release key stays offline; the owner signs locally
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         if: github.event_name != 'pull_request'
         with:
           subject-path: 'dist/*.exe'
