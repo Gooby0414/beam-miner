@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later  Copyright (C) 2026 BEAM */
 :root {
   --bg: #0b0f14; --panel: #121821; --panel-2: #171f2a; --line: #222c39; --line-2: #2c3848;
-  --text: #e6edf3; --muted: #8b98a8; --dim: #5d6a7a;
+  --text: #e6edf3; --muted: #8b98a8; --dim: #7f8c9c;
   --accent: #5b9dff; --accent-2: #2f6fe0; --ok: #3ddc97; --warn: #f5b84b; --bad: #ff6b6b;
   --radius: 10px;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -23,7 +23,8 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-group { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; padding: 14px 10px 6px; }
 .nav-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; }
 .nav-item:hover { background: var(--panel); color: var(--text); }
-.nav-item.active { background: var(--panel-2); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.nav-item.active { background: #1a2638; color: var(--text); }
+.nav-item.active svg { color: var(--accent); }
 .nav-item svg { width: 17px; height: 17px; flex: none; }
 .nav-item .badge { margin-left: auto; font-size: 10.5px; color: var(--dim); border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 7px; }
 .sidebar-foot { margin-top: auto; color: var(--dim); font-size: 12px; padding: 10px; line-height: 1.5; }
