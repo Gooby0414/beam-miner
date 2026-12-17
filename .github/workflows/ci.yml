@@ -25,7 +25,7 @@ jobs:
         with:
           subject-path: 'dist/*.exe'
       - run: npm run sbom > dist/sbom.cdx.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: beam-miner-windows
           path: |
