@@ -3,6 +3,15 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
 ## [Unreleased]
+
+## [0.2.2] - 2026-12-16
+- Test build to prove the hands-free update path (0.2.1 updated itself to 0.2.2 on close).
+
+## [0.2.1] - 2026-12-16
+### Added
+- Verified updates install automatically when you close the app (no clicks); "Restart and update" still works for an immediate update.
+- Developer update channel: `updates.localFolder` in settings.json points the app at a local build folder. Same Ed25519 signature and SHA-256 checks as GitHub; checked every minute. Not settable from the UI.
+- `npm run ship`: test, bump the patch version, build, and sign in one command.
 ### Fixed
 - Garbled characters in the app (middle dots, degree signs, dashes and ellipses showed as junk) from a bad text-encoding round-trip in v0.2.0; a test now guards against it.
 

@@ -120,10 +120,13 @@ app.whenReady().then(() => {
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
-  updater = createUpdater(app, VERSION);
+  const localFolder = settings.updates.localFolder;
+  updater = createUpdater(app, VERSION, { localFolder });
   const autoCheck = () => { if (settings.updates.autoCheck && app.isPackaged) updater.check(); };
-  setTimeout(autoCheck, 15000);
-  setInterval(autoCheck, 6 * 60 * 60 * 1000);
+  setTimeout(autoCheck, localFolder ? 3000 : 15000);
+  // Local builds are a file read, so check every minute; GitHub every 6 hours.
+  setInterval(autoCheck, localFolder ? 60 * 1000 : 6 * 60 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { updater?.installOnQuit(); });

@@ -175,3 +175,16 @@ test('no mojibake (UTF-8 read as ANSI) in source or docs', () => {
   walk(root);
   assert.deepEqual(bad, []);
 });
+
+test('updater: picks the newest build of the right kind from a checksum list', () => {
+  const h = 'a'.repeat(64);
+  const sums = ['0.2.9-setup', '0.2.10-setup', '0.3.0-portable', '0.2.1-setup'].map(v => `${h}  BEAM-Miner-${v}.exe`).join('\n') + `\n${h}  sbom.cdx.json\n`;
+  assert.equal(updater.latestInSums(sums, 'setup'), '0.2.10');
+  assert.equal(updater.latestInSums(sums, 'portable'), '0.3.0');
+  assert.equal(updater.latestInSums(`${h}  other.exe\n`, 'setup'), null);
+});
+
+test('config: local update folder cannot be set from the UI', () => {
+  assert.throws(() => config.applyPatch(config.defaults(), { 'updates.localFolder': 'C:\\evil' }), /Unknown/);
+  assert.equal(config.sanitize({ updates: { localFolder: 'C:\\builds\\dist' } }).config.updates.localFolder, 'C:\\builds\\dist');
+});

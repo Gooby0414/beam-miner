@@ -34,5 +34,13 @@ GitHub also shows a build-provenance attestation for each release file (`gh atte
 3. Upload to the GitHub release: `BEAM-Miner-X.Y.Z-setup.exe`, `BEAM-Miner-X.Y.Z-portable.exe`, `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`. Installed apps pick it up within 6 hours.
 4. Never commit or upload the private key. Back it up offline; losing it means users must install the next version by hand.
 
+## Developer update channel (no publishing needed)
+For the owner's own PC while there are no public releases:
+1. Install once: `dist\BEAM-Miner-<ver>-setup.exe /S`.
+2. In `%APPDATA%\BEAM Miner\settings.json`, set `"updates": { "autoCheck": true, "localFolder": "<repo>\\dist" }`.
+3. After every change, run `npm run ship`. The installed app sees the new signed build within a minute, verifies it, and installs it when closed (or on "Restart and update").
+
+Unsigned or tampered builds in that folder are refused exactly like bad GitHub releases.
+
 ## Reproducibility status
 Electron and NSIS outputs include timestamps, so two builds are not yet bit-identical. Today you can rebuild from the tagged source and compare the `app.asar` contents. Making builds bit-identical is planned for Phase 6.

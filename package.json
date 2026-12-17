@@ -1,7 +1,7 @@
 {
   "name": "beam-miner",
   "productName": "BEAM Miner",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows. No developer fees, no telemetry.",
   "main": "src/main/main.js",
   "author": "BEAM",
@@ -10,9 +10,11 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win nsis portable --publish never",
+    "dist": "npm run clean && electron-builder --win nsis portable --publish never",
     "checksums": "node scripts/release.js",
-    "sbom": "npm sbom --omit dev --sbom-format cyclonedx"
+    "sbom": "npm sbom --omit dev --sbom-format cyclonedx",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "ship": "npm test && npm version patch --no-git-tag-version && npm run dist && npm run checksums"
   },
   "dependencies": {
     "systeminformation": "6.0.2"

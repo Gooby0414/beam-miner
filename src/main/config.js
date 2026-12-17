@@ -19,6 +19,8 @@ const SCHEMA = {
   'startup.launchOnLogin': { type: 'boolean', def: false },
   'notifications.enabled': { type: 'boolean', def: true },
   'updates.autoCheck': { type: 'boolean', def: true },
+  // Developer channel: a local build folder (signed builds only). Set in settings.json, not from the UI.
+  'updates.localFolder': { type: 'string', maxLength: 260, def: null, nullable: true, readonly: true },
   'device.name': { type: 'string', maxLength: 64, def: null, nullable: true },
   'device.id': { type: 'uuid', def: null, nullable: true, readonly: true }, // set once by the app
 };

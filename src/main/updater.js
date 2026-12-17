@@ -57,10 +57,25 @@ function installKind(app) {
   return app.isPackaged ? 'setup' : 'source';
 }
 
-function createUpdater(app, currentVersion) {
+/** Highest "BEAM-Miner-X.Y.Z-<kind>.exe" listed in a checksum file. */
+function latestInSums(sums, kind) {
+  let best = null;
+  for (const name of parseSums(sums).keys()) {
+    const m = name.match(/^BEAM-Miner-(\d+\.\d+\.\d+)-(setup|portable)\.exe$/);
+    if (m && m[2] === kind && (!best || isNewer(m[1], best))) best = m[1];
+  }
+  return best;
+}
+
+/**
+ * @param {string|null} localFolder  Developer channel: a build output folder on this PC (e.g. the repo's dist/).
+ *   Builds there must carry the same Ed25519-signed SHA256SUMS as GitHub releases; nothing unsigned installs.
+ */
+function createUpdater(app, currentVersion, { localFolder = null } = {}) {
   const kind = installKind(app);
-  let state = { status: 'idle', kind, currentVersion };
+  let state = { status: 'idle', kind, currentVersion, source: localFolder ? 'local' : 'github' };
   let readyFile = null;
+  let installing = false;
   const set = patch => { state = { ...state, ...patch, checkedAt: patch.status === 'checking' ? state.checkedAt : new Date().toISOString() }; };
 
   async function text(url, purpose) {
@@ -69,68 +84,107 @@ function createUpdater(app, currentVersion) {
     return res.text();
   }
 
+  /** Copy a stream to `file`, returning its SHA-256. */
+  async function save(stream, file) {
+    const hash = crypto.createHash('sha256');
+    stream.on('data', chunk => hash.update(chunk));
+    await pipeline(stream, fs.createWriteStream(file));
+    return hash.digest('hex');
+  }
+
+  // Each source returns null (no release) or { latest, sums, sig, fetch(file) -> sha256 }.
+  async function fromGitHub() {
+    const res = await net.request(`https://api.github.com/repos/${REPO}/releases/latest`,
+      { purpose: 'Update check', accept: 'application/vnd.github+json' });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status}`);
+    const rel = await res.json();
+    const latest = String(rel.tag_name || '').replace(/^v/, '');
+    if (!isNewer(latest, currentVersion) || kind === 'source') return { latest };
+    const find = name => rel.assets?.find(a => a.name === name)?.browser_download_url;
+    const [sumsUrl, sigUrl, exeUrl] = [find('SHA256SUMS.txt'), find('SHA256SUMS.txt.sig'), find(assetName(kind, latest))];
+    if (!sumsUrl || !sigUrl) throw new Error('This release is not signed, so it will not be installed.');
+    if (!exeUrl) throw new Error(`This release has no ${assetName(kind, latest)}.`);
+    return {
+      latest, sums: await text(sumsUrl, 'Update checksums'), sig: await text(sigUrl, 'Update signature'),
+      async fetch(file) {
+        const dl = await net.request(exeUrl, { purpose: 'Update download', timeoutMs: 15 * 60 * 1000 });
+        if (!dl.ok) throw new Error(`Download failed: HTTP ${dl.status}`);
+        return save(Readable.fromWeb(dl.body), file);
+      },
+    };
+  }
+
+  async function fromFolder() {
+    const read = f => fs.readFileSync(path.join(localFolder, f), 'utf8');
+    if (!fs.existsSync(path.join(localFolder, 'SHA256SUMS.txt'))) return null;
+    const sums = read('SHA256SUMS.txt');
+    const latest = latestInSums(sums, kind === 'source' ? 'setup' : kind);
+    if (!latest) return null;
+    if (!fs.existsSync(path.join(localFolder, 'SHA256SUMS.txt.sig'))) throw new Error('The local build is not signed, so it will not be installed.');
+    return {
+      latest, sums, sig: read('SHA256SUMS.txt.sig'),
+      fetch: file => save(fs.createReadStream(path.join(localFolder, assetName(kind, latest))), file),
+    };
+  }
+
   async function check() {
-    if (['checking', 'downloading'].includes(state.status)) return state;
-    set({ status: 'checking', message: 'Checking GitHub for a new release…' });
+    if (['checking', 'downloading', 'ready'].includes(state.status)) return state;
+    set({ status: 'checking', message: localFolder ? 'Checking the local build folder…' : 'Checking GitHub for a new release…' });
     try {
-      const res = await net.request(`https://api.github.com/repos/${REPO}/releases/latest`,
-        { purpose: 'Update check', accept: 'application/vnd.github+json' });
-      if (res.status === 404) { set({ status: 'up-to-date', message: 'No releases published yet.' }); return state; }
-      if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status}`);
-      const rel = await res.json();
-      const latest = String(rel.tag_name || '').replace(/^v/, '');
+      const rel = localFolder ? await fromFolder() : await fromGitHub();
+      if (!rel) { set({ status: 'up-to-date', message: localFolder ? 'No signed builds in the local folder yet.' : 'No releases published yet.' }); return state; }
+      const { latest } = rel;
       if (!isNewer(latest, currentVersion)) { set({ status: 'up-to-date', latest, message: `You have the latest version (${currentVersion}).` }); return state; }
       if (kind === 'source') { set({ status: 'available', latest, message: `Version ${latest} is out. You are running from source: use git pull.` }); return state; }
 
-      const find = name => rel.assets?.find(a => a.name === name)?.browser_download_url;
+      if (!verifySignature(rel.sums, rel.sig)) throw new Error('The update signature is invalid. The update was refused.');
       const exe = assetName(kind, latest);
-      const [sumsUrl, sigUrl, exeUrl] = [find('SHA256SUMS.txt'), find('SHA256SUMS.txt.sig'), find(exe)];
-      if (!sumsUrl || !sigUrl) throw new Error('This release is not signed, so it will not be installed.');
-      if (!exeUrl) throw new Error(`This release has no ${exe}.`);
-
-      const sums = await text(sumsUrl, 'Update checksums');
-      const sig = await text(sigUrl, 'Update signature');
-      if (!verifySignature(sums, sig)) throw new Error('The release signature is invalid. The update was refused.');
-      const expected = parseSums(sums).get(exe);
+      const expected = parseSums(rel.sums).get(exe);
       if (!expected) throw new Error(`${exe} is not in the signed checksum list.`);
 
-      set({ status: 'downloading', latest, message: `Downloading ${latest}…` });
+      set({ status: 'downloading', latest, message: `Getting ${latest}…` });
       const dir = path.join(os.tmpdir(), 'beam-miner-update');
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, exe);
-      const dl = await net.request(exeUrl, { purpose: 'Update download', timeoutMs: 15 * 60 * 1000 });
-      if (!dl.ok) throw new Error(`Download failed: HTTP ${dl.status}`);
-      const hash = crypto.createHash('sha256');
-      const body = Readable.fromWeb(dl.body);
-      body.on('data', chunk => hash.update(chunk));
-      await pipeline(body, fs.createWriteStream(file));
-      if (hash.digest('hex') !== expected) {
+      if (await rel.fetch(file) !== expected) {
         fs.rmSync(file, { force: true });
-        throw new Error('The downloaded file does not match the signed checksum. It was deleted.');
+        throw new Error('The update file does not match the signed checksum. It was deleted.');
       }
       readyFile = file;
-      set({ status: 'ready', latest, message: `Version ${latest} is downloaded and verified.` });
+      set({ status: 'ready', latest, message: `Version ${latest} is verified. It installs when you close BEAM Miner, or restart now.` });
     } catch (err) {
       set({ status: 'error', message: err.message });
     }
     return state;
   }
 
-  function install() {
-    if (state.status !== 'ready' || !readyFile) throw new Error('No verified update is ready.');
+  function launchInstaller(relaunch) {
+    if (installing || state.status !== 'ready' || !readyFile) return false;
+    installing = true;
     if (kind === 'setup') {
-      // electron-builder NSIS flags: silent update in place, then start the app again.
-      spawn(readyFile, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
-    } else {
+      // electron-builder NSIS flags: silent in-place update; --force-run starts the app again afterwards.
+      spawn(readyFile, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])], { detached: true, stdio: 'ignore' }).unref();
+    } else if (relaunch) {
       // ponytail: the old portable exe is left next to the new one for the user to delete; self-replacing a running exe needs a helper process.
       const target = path.join(process.env.PORTABLE_EXECUTABLE_DIR, path.basename(readyFile));
       fs.copyFileSync(readyFile, target);
       spawn(target, [], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      installing = false; // portable builds only update on an explicit restart
+      return false;
     }
-    app.quit();
+    return true;
   }
 
-  return { check, install, status: () => state };
+  return {
+    check,
+    status: () => state,
+    /** "Restart and update" button. */
+    install() { if (!launchInstaller(true)) throw new Error('No verified update is ready.'); app.quit(); },
+    /** Called as the app quits: a verified update installs silently, so the next launch is the new version. */
+    installOnQuit: () => launchInstaller(false),
+  };
 }
 
-module.exports = { createUpdater, isNewer, parseSums, verifySignature, assetName, REPO, RELEASE_PUBLIC_KEY };
+module.exports = { createUpdater, isNewer, parseSums, latestInSums, verifySignature, assetName, REPO, RELEASE_PUBLIC_KEY };

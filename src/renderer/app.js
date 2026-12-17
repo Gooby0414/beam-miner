@@ -308,7 +308,8 @@ const UPDATE_TAG = { 'up-to-date': 'supported', ready: 'supported', available: '
 function renderUpdate(u) {
   const label = { idle: 'Not checked yet', checking: 'Checking…', 'up-to-date': 'Up to date', available: 'Update available', downloading: 'Downloading', ready: 'Ready to install', error: 'Update problem' }[u.status] ?? u.status;
   $('#update-status').replaceChildren(el('span', { class: `tag ${UPDATE_TAG[u.status] ?? 'plain'}`, text: label }), ' ',
-    el('span', { class: 'muted small', text: u.message ?? (u.kind === 'source' ? 'Running from source: automatic installs are off.' : '') }));
+    el('span', { class: 'muted small', text: u.message ?? (u.kind === 'source' ? 'Running from source: automatic installs are off.' : '') }),
+    u.source === 'local' ? el('div', { class: 'sub', text: 'Update source: local developer build folder (signed builds only).' }) : '');
   $('#update-install').hidden = u.status !== 'ready';
   $('#update-pill').hidden = u.status !== 'ready';
 }
