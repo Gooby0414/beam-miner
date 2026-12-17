@@ -28,7 +28,7 @@ Mining, pools, profitability, BEAM Intelligence, wallets and payouts, analytics,
 - Electron 45 marks the synchronous `safeStorage` API as deprecated; migration is tracked.
 
 ## Install
-Download `BEAM-Miner-<version>-setup.exe` (installer) or `-portable.exe` (no install) from Releases, and check its SHA-256 against `SHA256SUMS.txt` ([how](docs/BUILD.md#verify-a-download)).
+**No release is published yet.** BEAM Miner is in early development and is not ready for everyday use. When releases start, they will be `BEAM-Miner-<version>-setup.exe` (installer) and `-portable.exe` (no install) on the Releases page, with signed checksums ([how to verify](docs/BUILD.md#verify-a-download)). Until then you can build it from source (below).
 
 ## Develop
 ```powershell
