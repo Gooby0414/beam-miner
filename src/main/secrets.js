@@ -9,7 +9,9 @@
 const fs = require('node:fs');
 
 // ponytail: uses the sync safeStorage API, which Electron 45 marks deprecated; move to the async API before it is removed.
-const KEY_PATTERN = /^[A-Za-z0-9_\-]{20,200}$/;
+// Google issues more than one key format (classic "AIza..." and newer ones with dots and other symbols),
+// so accept any printable ASCII without spaces. Spaces are refused so a seed phrase can't be saved here.
+const KEY_PATTERN = /^[\x21-\x7E]{20,512}$/;
 
 function createStore(file, safeStorage) {
   const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
@@ -20,7 +22,8 @@ function createStore(file, safeStorage) {
     set(name, value) {
       if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows encryption (DPAPI) is unavailable; key not saved.');
       const v = String(value).trim();
-      if (!KEY_PATTERN.test(v)) throw new Error('That does not look like an API key (letters, digits, - and _ only).');
+      if (/\s/.test(v)) throw new Error('API keys have no spaces. If you pasted several words, that is not an API key (and never paste a seed phrase anywhere).');
+      if (!KEY_PATTERN.test(v)) throw new Error('That does not look like an API key (expected 20 to 512 characters, no spaces).');
       write({ ...read(), [name]: safeStorage.encryptString(v).toString('base64') });
     },
     /** Main process only (used by the Gemini client in Phase 4). */

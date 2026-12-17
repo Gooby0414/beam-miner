@@ -3,14 +3,14 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>BEAM Miner</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <aside class="sidebar">
     <div class="brand">
-      <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true"><path d="M6 26 L16 4 L26 26 Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><path d="M11 19 H21" stroke="currentColor" stroke-width="2.4"/></svg>
+      <div class="brand-mark" aria-hidden="true">B</div>
       <div><div class="brand-name">BEAM Miner</div><div class="brand-sub" id="version">v—</div></div>
     </div>
     <nav id="nav"></nav>
@@ -22,6 +22,7 @@
       <h1 id="page-title">Dashboard</h1>
       <div class="topbar-pills">
         <a class="pill" href="#transparency" id="net-pill"><span class="dot dot-ok"></span><span id="net-count">0</span> external connections</a>
+        <a class="pill pill-gold" href="#settings" id="update-pill" hidden>Update ready</a>
         <span class="pill"><span class="dot dot-idle"></span>Not mining</span>
       </div>
     </header>
@@ -110,9 +111,9 @@
           <div class="card stat"><div class="label">Remote access</div><div class="value ok-v">None</div><div class="sub">No listening ports, no remote commands</div></div>
         </div>
         <div class="card">
-          <div class="row-between"><h3>Network activity this session</h3><span class="muted small">Every request from the app window is checked here. Anything not local is blocked.</span></div>
-          <table class="table" id="net-table"><thead><tr><th>Time</th><th>Method</th><th>Address</th><th>Result</th></tr></thead><tbody></tbody></table>
-          <p class="muted small" id="net-empty">No external connections. This build does not contact any server.</p>
+          <div class="row-between"><h3>Network activity this session</h3><span class="muted small">Every connection the app makes or tries to make is listed here. Only allowlisted HTTPS hosts are permitted.</span></div>
+          <table class="table" id="net-table"><thead><tr><th>Time</th><th>Purpose</th><th>Address</th><th>Result</th></tr></thead><tbody></tbody></table>
+          <p class="muted small" id="net-empty">No connections yet this session. The only one this build makes is the update check, if enabled.</p>
         </div>
         <div class="grid g2">
           <div class="card">
@@ -167,6 +168,25 @@
             <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (Phase 4)</span></label>
             <label class="toggle"><input type="checkbox" data-setting="notifications.enabled"><span>Notifications</span></label>
             <label class="toggle disabled"><input type="checkbox" disabled><span>Telemetry: not available, BEAM Miner has none</span></label>
+          </div>
+          <div class="card">
+            <h3>Updates</h3>
+            <p class="muted small">Updates come only from the official GitHub releases. Each one must carry a valid BEAM signature and matching SHA-256 checksum, or it is refused.</p>
+            <div class="update-status" id="update-status">—</div>
+            <div class="form-actions">
+              <button class="btn" id="update-check">Check now</button>
+              <button class="btn primary" id="update-install" hidden>Restart and update</button>
+            </div>
+            <label class="toggle"><input type="checkbox" data-setting="updates.autoCheck"><span>Check for updates automatically (every 6 hours)</span></label>
+          </div>
+          <div class="card">
+            <h3>This PC</h3>
+            <p class="muted small">Each BEAM Miner install runs on its own. The name below will identify this PC when multi-device monitoring arrives. Nothing is shared today.</p>
+            <form id="device-form" class="form">
+              <label>Device name <input type="text" name="device.name" maxlength="64" spellcheck="false"></label>
+              <div class="form-actions"><button class="btn primary" type="submit">Save name</button><span class="form-msg" id="device-msg"></span></div>
+            </form>
+            <dl class="kv" id="device-kv"></dl>
           </div>
         </div>
       </section>

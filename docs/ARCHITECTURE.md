@@ -29,6 +29,8 @@ Runtime dependency count: **1** (`systeminformation`). Everything else is dev-on
 │ capabilities.js  pure: hardware → algorithms, limits, recommendations │
 │ config.js    schema-validated settings.json, atomic writes            │
 │ secrets.js   DPAPI-encrypted API keys, never sent to the renderer     │
+│ net.js       the only internet client: HTTPS host allowlist + log     │
+│ updater.js   Ed25519-signed checksum check → verified silent update   │
 │ planned: engines/ (Phase 2) · profit/ (3) · ai/ (4) · wallets/ (5)    │
 └──────────────┬────────────────────────────────────────────────────────┘
                │ planned: child processes with visible windows/logs
@@ -38,7 +40,7 @@ Runtime dependency count: **1** (`systeminformation`). Everything else is dev-on
 Rules that hold for every phase:
 
 1. **The renderer never touches the network or Node.** All I/O is in the main process behind named IPC calls.
-2. **All main-process HTTP will go through one module** (`net.js`, Phase 2) that logs every request to the Transparency page. Phase 1 makes no requests.
+2. **All main-process HTTP goes through `net.js`**: HTTPS only, host allowlist checked on every redirect hop, every request logged to the Transparency page (query strings stripped).
 3. **Deterministic code makes money decisions.** Gemini explains and suggests; its suggestions go through the same validation as the settings UI (`config.applyPatch`) and need the user's click.
 4. **Every value from disk, the network, AI, or the UI is validated** before use (see `config.js` SCHEMA).
 
@@ -77,6 +79,9 @@ BeamMiner/
 - `capabilities.js` maps hardware to algorithms with `supported / limited / unsupported` and a reason for each. Unsupported hardware still gets the full app.
 - Default limits: half the logical threads, capped at L3 MB / 2 (RandomX needs ~2 MB L3 per thread), CPU 85 °C, GPU 80 °C, 4 GB RAM kept free.
 
+## 5b. Platform strategy
+Windows ships first; macOS gets a separate native release later ([MACOS.md](MACOS.md)). Shared logic (config, capabilities, updater verification, UI) stays OS-neutral; OS-specific code lives behind small modules (`hardware.js` today, an engine-binary table in Phase 2). Multi-device and accounts are optional layers fed by a stats snapshot ([MULTI_DEVICE.md](MULTI_DEVICE.md)), so the engine never depends on them.
+
 ## 6. Security architecture
 
 | Threat | Control | Status |
@@ -89,7 +94,7 @@ BeamMiner/
 | Tampered settings | Schema validation, range clamps, unknown keys dropped, corrupt files kept aside | Implemented |
 | Compromised engine binaries | Pinned manifests, SHA-256 + signature check, official sources only | Planned (Phase 2) |
 | Supply chain | 1 runtime dependency, exact version pins, lockfile, `npm` install scripts blocked by default, Dependabot, SBOM | Partly implemented |
-| Malicious updates | Signed update manifests, verified before install | Planned (Phase 7) |
+| Malicious updates | Ed25519 signature over SHA256SUMS (offline key, public key in app and repo) + SHA-256 of the download, both required before running the installer | Implemented (tested with tampered file, bad and missing signature) |
 | Fee redirection | No BEAM wallet in code; pool usernames come only from user-entered addresses; fee table published | Phase 1: by construction |
 
 No claim here means "secure". It means "this control exists and has a test or a manual check". See `SECURITY.md` for known gaps.

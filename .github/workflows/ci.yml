@@ -5,6 +5,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  id-token: write      # build provenance attestations
+  attestations: write
 jobs:
   build:
     runs-on: windows-latest
@@ -17,7 +19,11 @@ jobs:
       - run: npm test
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run dist
-      - run: npm run checksums
+      - run: npm run checksums   # unsigned in CI: the release key stays offline; the owner signs locally
+      - uses: actions/attest-build-provenance@v2
+        if: github.event_name != 'pull_request'
+        with:
+          subject-path: 'dist/*.exe'
       - run: npm run sbom > dist/sbom.cdx.json
       - uses: actions/upload-artifact@v4
         with:

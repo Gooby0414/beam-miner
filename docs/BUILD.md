@@ -13,7 +13,7 @@ npm ci
 node node_modules/electron/install.js   # fetches the Electron binary (checksum-verified by @electron/get)
 npm test
 npm run dist                            # dist/BEAM-Miner-<ver>-setup.exe and -portable.exe
-npm run checksums                       # dist/SHA256SUMS.txt
+npm run checksums                       # dist/SHA256SUMS.txt (+ .sig if the release key is present)
 npm run sbom > dist/sbom.cdx.json
 ```
 npm 11 blocks dependency install scripts by default. Only Electron's binary download is needed, and the second line runs it explicitly. `electron-winstaller`'s script is denied in `package.json` (`allowScripts`).
@@ -22,7 +22,17 @@ npm 11 blocks dependency install scripts by default. Only Electron's binary down
 ```powershell
 Get-FileHash .\BEAM-Miner-0.1.0-portable.exe -Algorithm SHA256
 ```
-Compare with `SHA256SUMS.txt` on the GitHub release page.
+Compare with `SHA256SUMS.txt` on the GitHub release page. Then check that list's signature with BEAM's public key (`release-key.pub.pem` in the repo):
+```powershell
+node -e "const c=require('crypto'),f=require('fs');console.log(c.verify(null,f.readFileSync('SHA256SUMS.txt'),f.readFileSync('release-key.pub.pem'),Buffer.from(f.readFileSync('SHA256SUMS.txt.sig','utf8').trim(),'base64'))?'SIGNATURE OK':'SIGNATURE INVALID')"
+```
+GitHub also shows a build-provenance attestation for each release file (`gh attestation verify <file> --repo <owner>/beam-miner`).
+
+## Release (owner)
+1. Bump `version` in package.json, update CHANGELOG.md, commit, tag `vX.Y.Z`.
+2. `npm run dist`, then `npm run checksums` on the machine holding `~/.beam-miner/release-signing-key.pem`.
+3. Upload to the GitHub release: `BEAM-Miner-X.Y.Z-setup.exe`, `BEAM-Miner-X.Y.Z-portable.exe`, `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`. Installed apps pick it up within 6 hours.
+4. Never commit or upload the private key. Back it up offline; losing it means users must install the next version by hand.
 
 ## Reproducibility status
 Electron and NSIS outputs include timestamps, so two builds are not yet bit-identical. Today you can rebuild from the tagged source and compare the `app.asar` contents. Making builds bit-identical is planned for Phase 7.

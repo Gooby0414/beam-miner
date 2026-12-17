@@ -18,6 +18,9 @@ const SCHEMA = {
   'privacy.aiShareMiningData': { type: 'boolean', def: false },
   'startup.launchOnLogin': { type: 'boolean', def: false },
   'notifications.enabled': { type: 'boolean', def: true },
+  'updates.autoCheck': { type: 'boolean', def: true },
+  'device.name': { type: 'string', maxLength: 64, def: null, nullable: true },
+  'device.id': { type: 'uuid', def: null, nullable: true, readonly: true }, // set once by the app
 };
 
 function get(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
@@ -32,6 +35,8 @@ function check(rule, v) {
   if (v === null && rule.nullable) return true;
   if (rule.type === 'boolean') return typeof v === 'boolean';
   if (rule.type === 'int') return Number.isInteger(v) && v >= rule.min && v <= rule.max;
+  if (rule.type === 'string') return typeof v === 'string' && v.trim().length > 0 && v.length <= rule.maxLength && !/[\u0000-\u001f]/.test(v);
+  if (rule.type === 'uuid') return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
   return false;
 }
 
@@ -58,7 +63,7 @@ function applyPatch(current, patch) {
   const next = structuredClone(current);
   for (const [p, v] of Object.entries(patch)) {
     const r = SCHEMA[p];
-    if (!r) throw new Error(`Unknown setting: ${p}`);
+    if (!r || r.readonly) throw new Error(`Unknown setting: ${p}`);
     if (!check(r, v)) throw new Error(`Invalid value for ${p}`);
     set(next, p, v);
   }

@@ -17,4 +17,8 @@ contextBridge.exposeInMainWorld('beam', {
   clearGeminiKey: call('secret:clearGemini'),
   networkLog: call('net:log'),
   openDataFolder: call('app:openData'),
+  updateStatus: call('update:status'),
+  checkForUpdates: call('update:check'),
+  installUpdate: call('update:install'),
+  deviceInfo: call('device:info'),
 });

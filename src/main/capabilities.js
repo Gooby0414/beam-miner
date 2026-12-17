@@ -113,7 +113,7 @@ function recommendations(hw, caps) {
   const cpuOk = ok.find(c => c.algorithm === 'randomx');
   if (cpuOk) {
     const lim = defaultLimits(hw);
-    out.push(`CPU: RandomX (Monero) is the best-supported CPU workload. Suggested start: ${lim.cpuThreads} of ${hw.cpu?.threads} threads so the PC stays responsive.`);
+    out.push(`${hw.cpu?.brand ?? 'Your CPU'}: can mine Monero (XMR), which uses the RandomX algorithm, the best fit for CPUs. Suggested start: ${lim.cpuThreads} of ${hw.cpu?.threads} threads so the PC stays responsive.`);
   }
   for (const gpu of hw.gpus ?? []) {
     const g = ok.filter(c => c.deviceName === gpu.name && c.device === `GPU ${gpu.index}`);

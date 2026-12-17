@@ -4,6 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+### Added
+- Signed auto-update: checks the official GitHub releases, verifies an Ed25519 signature over SHA256SUMS.txt and the SHA-256 of the download, then installs silently and relaunches. Portable builds download the new exe next to the old one.
+- `net.js`: single main-process network client with an HTTPS host allowlist and logging.
+- Per-PC device identity (random ID, editable name) in Settings → This PC.
+- Docs: multi-device and optional accounts design, macOS release plan.
+- Security contact: contact@beamportal.dev / beamportal.dev/contact.
+
+### Changed
+- Black and gold theme matching beamportal.dev, bundled Geist font.
+- Recommendations name your CPU and explain that Monero is the coin and RandomX the algorithm.
+
+### Fixed
+- Gemini keys in newer Google AI Studio formats (with dots) were rejected.
+
 ## [0.1.0] - 2026-12-16
 ### Added
 - Phase 1 foundation: Electron 45 shell with sandboxed renderer, strict CSP, IPC origin checks.

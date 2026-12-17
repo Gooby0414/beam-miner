@@ -106,3 +106,55 @@ test('secrets: encrypted at rest, validated, clearable', () => {
   assert.equal(store.has('gemini'), false);
   assert.throws(() => createStore(file, { ...fake, isEncryptionAvailable: () => false }).set('gemini', key), /unavailable/);
 });
+
+const crypto = require('node:crypto');
+const updater = require('../src/main/updater');
+const net = require('../src/main/net');
+
+test('secrets: accepts newer Google key formats with dots', () => {
+  const fake = { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() };
+  const store = createStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'beam-')), 's.json'), fake);
+  store.set('gemini', 'AQ.Ab8RN6Kx-example_key.with.dots-0123456789');
+  assert.equal(store.has('gemini'), true);
+  assert.throws(() => store.set('gemini', 'short'), /20 to 512/);
+});
+
+test('updater: version compare', () => {
+  assert.ok(updater.isNewer('0.2.0', '0.1.9'));
+  assert.ok(updater.isNewer('v1.10.0', '1.9.3'));
+  assert.ok(!updater.isNewer('0.1.0', '0.1.0'));
+  assert.ok(!updater.isNewer('0.1.0', '0.2.0'));
+});
+
+test('updater: signed checksum list verifies; tampering is refused', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pub = publicKey.export({ type: 'spki', format: 'pem' });
+  const sums = `${'a'.repeat(64)}  BEAM-Miner-0.2.0-setup.exe\n${'b'.repeat(64)}  BEAM-Miner-0.2.0-portable.exe\n`;
+  const sig = crypto.sign(null, Buffer.from(sums), privateKey).toString('base64');
+  assert.ok(updater.verifySignature(sums, sig, pub));
+  assert.ok(!updater.verifySignature(sums.replace('a', 'c'), sig, pub), 'edited list rejected');
+  assert.ok(!updater.verifySignature(sums, sig), 'other key (the real BEAM key) rejects it');
+  assert.ok(!updater.verifySignature(sums, 'not base64 at all!!', pub));
+  assert.equal(updater.parseSums(sums).get('BEAM-Miner-0.2.0-setup.exe'), 'a'.repeat(64));
+  assert.equal(updater.assetName('portable', '0.2.0'), 'BEAM-Miner-0.2.0-portable.exe');
+});
+
+test('net: only allowlisted HTTPS hosts', async () => {
+  assert.ok(net.isAllowed('https://api.github.com/repos/x/y/releases/latest'));
+  assert.ok(!net.isAllowed('http://api.github.com/'));
+  assert.ok(!net.isAllowed('https://evil.example/'));
+  assert.ok(!net.isAllowed('https://api.github.com.evil.example/'));
+  await assert.rejects(net.request('https://evil.example/x', { purpose: 'test' }), /allowlist/);
+  assert.equal(net.log.at(-1).action, 'blocked');
+});
+
+test('config: device id is read-only from the UI, names validated', () => {
+  const base = config.defaults();
+  assert.throws(() => config.applyPatch(base, { 'device.id': crypto.randomUUID() }), /Unknown/);
+  assert.equal(config.applyPatch(base, { 'device.name': 'Gaming PC' }).device.name, 'Gaming PC');
+  assert.throws(() => config.applyPatch(base, { 'device.name': 'x'.repeat(65) }), /Invalid/);
+  assert.throws(() => config.applyPatch(base, { 'device.name': '   ' }), /Invalid/);
+  const id = crypto.randomUUID();
+  assert.equal(config.sanitize({ device: { id } }).config.device.id, id, 'id survives load from disk');
+  assert.equal(config.sanitize({ device: { id: 'nope' } }).config.device.id, null);
+});

@@ -6,8 +6,9 @@ Verify what BEAM Miner does yourself instead of trusting claims. Each item says 
 
 | Destination | Purpose | When | Status |
 |---|---|---|---|
-| *(none)* | v0.1.0 makes no network connections | — | **Implemented**: CSP `connect-src 'none'` and a request blocker log all attempts on the Transparency page |
-| github.com / objects.githubusercontent.com | Download mining engines from official releases | When you install an engine | Planned (Phase 2) |
+| api.github.com, github.com, objects/release-assets.githubusercontent.com | Check for and download signed updates from the official repo | Every 6 h if "Check automatically" is on (default), or when you click Check now | **Implemented**, logged on the Transparency page |
+| *(anything else)* | — | — | **Blocked**: the UI has CSP `connect-src 'none'` and a request blocker; the main process uses an HTTPS host allowlist (`src/main/net.js`) |
+| github.com (xmrig/xmrig releases) | Download mining engines from official releases | When you install an engine | Planned (Phase 2) |
 | Your chosen mining pool | Submit shares (Stratum) | Only while mining | Planned (Phase 2) |
 | api.coingecko.com + pool/explorer APIs | Prices and network stats | When profitability is enabled | Planned (Phase 3) |
 | generativelanguage.googleapis.com | Gemini, with **your** key | Only when you use BEAM Intelligence | Planned (Phase 4) |
@@ -23,7 +24,8 @@ How to check: open the Transparency page, or watch the process in Resource Monit
 ## Privacy
 
 - No telemetry, analytics, crash reporting, or accounts. **Implemented**: no such code exists.
-- Stored locally in `%APPDATA%\beam-miner\`: `settings.json` (plain text, readable) and `secrets.json` (Gemini key, DPAPI-encrypted). Electron also keeps a normal browser cache there.
+- Stored locally in `%APPDATA%\BEAM Miner\` (installed) or `%APPDATA%\beam-miner\` (from source): `settings.json` (plain text, readable, includes this PC's random device ID and name) and `secrets.json` (Gemini key, DPAPI-encrypted). Electron also keeps a normal browser cache there.
+- The update check sends GitHub a normal HTTPS request with the `User-Agent: BEAM-Miner` header and your IP address (unavoidable for any download). Turn it off in Settings → Updates.
 - Never collected: seed phrases, private keys, exchange logins (Robinhood or any other).
 
 ## Release integrity
@@ -35,7 +37,8 @@ How to check: open the Transparency page, or watch the process in Resource Monit
 | Build workflow published (GitHub Actions) | **Implemented** (`.github/workflows/ci.yml`), runs once the repo exists |
 | Pinned dependencies + lockfile | **Implemented** |
 | SBOM (CycloneDX) | **Implemented** (`npm run sbom`) |
-| Authenticode code signing | Planned, needs a certificate |
-| Signed releases / build provenance (GitHub attestations) | Planned |
+| Ed25519 signature over SHA256SUMS.txt (`release-key.pub.pem`) | **Implemented** (`npm run checksums` signs when the offline key is present; the app verifies before updating) |
+| Authenticode code signing | Not planned for now (cost); SmartScreen will warn |
+| Build provenance (GitHub attestations) | Workflow ready; runs once the repo exists |
 | Reproducible builds (bit-for-bit) | Planned; Electron builds aren't bit-reproducible yet. See BUILD.md |
 | Independent security audit | Not done. None has been claimed. |

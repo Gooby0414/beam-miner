@@ -13,8 +13,14 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [x] All sections present; unbuilt ones say so plainly
 - [x] Unit tests, NSIS installer + portable exe, SHA-256 checksums
 
+## v0.2.0 ✅
+- [x] Black and gold BEAM theme (matches beamportal.dev), bundled Geist font
+- [x] Signed auto-update: Ed25519-signed SHA256SUMS, hash-checked download, silent install + relaunch
+- [x] One logged, allowlisted network client for the main process (`net.js`)
+- [x] Per-PC device identity (ID + editable name) for future multi-device features
+- [x] Accepts all Google AI Studio key formats
+
 ## Phase 2: Mining infrastructure
-- [ ] `net.js`: single logged HTTP client for the main process
 - [ ] Engine manifests + verified download (SHA-256 + XMRig GPG-signed SHA256SUMS)
 - [ ] XMRig CPU mining (RandomX/XMR) with pool presets, fees shown before start
 - [ ] Explicit "Start mining" consent dialog: engine, pool, wallet, hardware, fees
@@ -48,12 +54,21 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [ ] Schedules, gaming mode (pause when a fullscreen app or game runs), notifications
 - [ ] Analytics charts, AMD live telemetry (ADLX), multi-GPU tuning
 
-## Phase 7: Security and public release
-- [ ] Code signing (certificate needed: owner decision and cost)
-- [ ] Signed auto-update, reproducible build verification guide
+## Phase 7: Security and public Windows release
+- [x] Signed updates without a paid certificate (Ed25519 release key)
+- [ ] GitHub build-provenance attestations on every release (workflow ready)
+- [ ] Reproducible build verification guide
+- [ ] Publish the Windows release on GitHub and beamportal.dev (macOS shown as "Coming soon")
 - [ ] External security review, threat model refresh, `npm audit` gate in CI
 
+## After the Windows release
+- [ ] Multi-device: LAN view with code pairing, read-only ([MULTI_DEVICE.md](MULTI_DEVICE.md))
+- [ ] Optional BEAM account: passkeys, device keys, E2EE sync, self-hostable backend
+- [ ] macOS release: separate DMG, Keychain, notarization ([MACOS.md](MACOS.md))
+
+## Decisions on record
+- No Authenticode certificate for now (cost); integrity via Ed25519-signed checksums + attestations. SmartScreen warnings are expected.
+- Security contact: contact@beamportal.dev, https://beamportal.dev/contact
+
 ## Owner actions needed
-- [ ] Choose the GitHub account/org for the public repo and approve creating it (see README)
-- [ ] Decide on code-signing certificate (Azure Trusted Signing or OV cert)
-- [ ] Set up a security contact email for SECURITY.md
+- [ ] Approve creating the public GitHub repo (and confirm the account)

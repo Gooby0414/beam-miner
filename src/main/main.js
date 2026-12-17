@@ -13,6 +13,11 @@ const hardware = require('./hardware');
 const caps = require('./capabilities');
 const config = require('./config');
 const { createStore } = require('./secrets');
+const net = require('./net');
+const { createUpdater } = require('./updater');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const VERSION = require('../../package.json').version;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -21,7 +26,7 @@ const configFile = path.join(dataDir, 'settings.json');
 let settings;
 let secrets;
 let hwCache = null;
-const networkLog = []; // { at, url, method, action }
+let updater;
 
 async function getHardware(force = false) {
   if (!hwCache || force) {
@@ -40,8 +45,7 @@ function lockDownNetwork() {
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
     const local = details.url.startsWith('file:') || details.url.startsWith('devtools:');
     if (!local) {
-      networkLog.push({ at: new Date().toISOString(), url: details.url, method: details.method, action: 'blocked' });
-      if (networkLog.length > 500) networkLog.shift();
+      net.record({ url: details.url, method: details.method, purpose: 'App window request', action: 'blocked' });
     }
     cb({ cancel: !local });
   });
@@ -78,7 +82,7 @@ function handle(channel, fn) {
 }
 
 handle('app:info', () => ({
-  version: require('../../package.json').version, electron: process.versions.electron, packaged: app.isPackaged,
+  version: VERSION, electron: process.versions.electron, packaged: app.isPackaged,
   dataDir, configFile,
 }));
 handle('hw:detect', () => getHardware());
@@ -94,7 +98,11 @@ handle('config:set', patch => {
 handle('secret:status', () => ({ gemini: secrets.has('gemini'), encryptionAvailable: safeStorage.isEncryptionAvailable() }));
 handle('secret:setGemini', key => { secrets.set('gemini', key); return true; });
 handle('secret:clearGemini', () => { secrets.clear('gemini'); return true; });
-handle('net:log', () => networkLog);
+handle('net:log', () => net.log);
+handle('update:status', () => updater.status());
+handle('update:check', () => updater.check());
+handle('update:install', () => updater.install());
+handle('device:info', () => ({ id: settings.device.id, name: settings.device.name || os.hostname(), hostname: os.hostname(), platform: process.platform }));
 handle('app:openData', () => shell.openPath(dataDir));
 
 app.on('second-instance', () => {
@@ -104,10 +112,18 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   settings = config.load(configFile);
+  if (!settings.device.id) { // one-time identity for this PC; used later by multi-device features, never sent anywhere today
+    settings.device.id = crypto.randomUUID();
+    config.save(configFile, settings);
+  }
   secrets = createStore(path.join(dataDir, 'secrets.json'), safeStorage);
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
+  updater = createUpdater(app, VERSION);
+  const autoCheck = () => { if (settings.updates.autoCheck && app.isPackaged) updater.check(); };
+  setTimeout(autoCheck, 15000);
+  setInterval(autoCheck, 6 * 60 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());
