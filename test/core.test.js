@@ -188,3 +188,17 @@ test('config: local update folder cannot be set from the UI', () => {
   assert.throws(() => config.applyPatch(config.defaults(), { 'updates.localFolder': 'C:\\evil' }), /Unknown/);
   assert.equal(config.sanitize({ updates: { localFolder: 'C:\\builds\\dist' } }).config.updates.localFolder, 'C:\\builds\\dist');
 });
+
+test('miner: payout address picks the pool; config is plain and local-only', () => {
+  const { coinFor, buildConfig } = require('../src/main/miner');
+  const xmr = '4' + 'A'.repeat(94);
+  assert.equal(coinFor(xmr), 'XMR');
+  assert.equal(coinFor('bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq'), 'BTC');
+  assert.equal(coinFor('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'), 'BTC');
+  assert.equal(coinFor('abandon ability able about above absent'), null); // seed-phrase-like text is refused
+  const c = buildConfig({ address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', threads: 4, port: 45000, token: 't' });
+  assert.equal(c.pools[0].user, 'BTC:1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa.pc');
+  assert.equal(c.http.host, '127.0.0.1');
+  assert.equal(c.cpu.rx.length, 4);
+  assert.equal(buildConfig({ address: xmr, worker: 'pc', threads: 1, port: 1, token: 't' }).pools[0].url, 'gulf.moneroocean.stream:10128');
+});

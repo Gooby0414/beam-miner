@@ -23,7 +23,7 @@
       <div class="topbar-pills">
         <a class="pill" href="#transparency" id="net-pill"><span class="dot dot-ok"></span><span id="net-count">0</span> external connections</a>
         <a class="pill pill-gold" href="#settings" id="update-pill" hidden>Update ready</a>
-        <span class="pill"><span class="dot dot-idle"></span>Not mining</span>
+        <a class="pill" href="#mining" id="mining-pill"><span class="dot dot-idle"></span><span id="mining-pill-text">Not mining</span></a>
       </div>
     </header>
 
@@ -141,7 +141,7 @@
         <div class="grid g2">
           <div class="card">
             <h3>Resource limits</h3>
-            <p class="muted small">Used by mining engines from Phase 2. Mining pauses automatically above these temperatures.</p>
+            <p class="muted small">Used when mining. Mining stops automatically above the CPU temperature limit, where Windows reports CPU temperature.</p>
             <form id="limits-form" class="form">
               <label>CPU mining threads <input type="number" name="limits.cpuThreads" min="1" max="1024" placeholder="Recommended"><span class="hint" id="threads-hint"></span></label>
               <label>Max CPU usage (%) <input type="number" name="limits.cpuMaxPercent" min="5" max="100" required></label>
@@ -188,6 +188,49 @@
             </form>
             <dl class="kv" id="device-kv"></dl>
           </div>
+        </div>
+      </section>
+
+      <!-- MINING -->
+      <section id="page-mining" class="page" hidden>
+        <div class="grid g2">
+          <div class="card">
+            <h3>1. Mining engine</h3>
+            <dl class="kv" id="engine-kv"></dl>
+            <p class="muted small" id="engine-msg"></p>
+            <div class="form-actions">
+              <button class="btn primary" id="engine-install">Download and verify XMRig</button>
+              <button class="btn" id="engine-allow" hidden>Allow it in Windows Security</button>
+            </div>
+            <p class="sub">Downloaded only from XMRig's official GitHub release and checked against its published SHA-256. Windows Security flags every miner as a "Trojan". The Allow button excludes only the engine folder, after a Windows admin prompt you approve.</p>
+          </div>
+          <div class="card">
+            <h3>2. Where your earnings go</h3>
+            <form id="mine-form" class="form">
+              <label>Receiving address (XMR or BTC)
+                <input type="text" name="address" maxlength="128" spellcheck="false" autocomplete="off" required placeholder="Paste a receiving address, never a seed phrase">
+                <span class="hint">BTC (for example your Robinhood BTC deposit address) is paid by unMineable: 1% fee, 0.00075 BTC minimum. XMR is paid by MoneroOcean: 0% fee, 0.003 XMR minimum after you lower it on their site.</span>
+              </label>
+              <label>Worker name (optional) <input type="text" name="worker" maxlength="32" spellcheck="false" placeholder="beam"></label>
+              <label class="toggle"><input type="checkbox" name="consent" required><span id="consent-text">I understand: this uses my CPU and electricity, XMRig gives 1% of mining time to its developers, the pool takes the fee above, and earnings are not guaranteed.</span></label>
+              <div class="form-actions">
+                <button class="btn primary" type="submit" id="mine-start">Start mining</button>
+                <button class="btn danger" type="button" id="mine-stop" hidden>Stop mining</button>
+                <span class="form-msg" id="mine-msg"></span>
+              </div>
+            </form>
+          </div>
+        </div>
+        <div class="grid g4" id="mine-stats">
+          <div class="card stat"><div class="sub">Hashrate (10 s)</div><div class="value" id="m-hr">—</div><div class="sub" id="m-hr-sub">Not mining</div></div>
+          <div class="card stat"><div class="sub">Accepted shares</div><div class="value" id="m-shares">—</div><div class="sub" id="m-shares-sub"></div></div>
+          <div class="card stat"><div class="sub">Pool</div><div class="value small-value" id="m-pool">—</div><div class="sub" id="m-pool-sub"></div></div>
+          <div class="card stat"><div class="sub">Running for</div><div class="value" id="m-up">—</div><div class="sub" id="m-up-sub"></div></div>
+        </div>
+        <div class="card">
+          <h3>XMRig output</h3>
+          <p class="muted small" id="m-payout"></p>
+          <pre class="log" id="m-log">Nothing yet.</pre>
         </div>
       </section>
 

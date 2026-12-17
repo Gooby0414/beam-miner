@@ -31,12 +31,6 @@ const ICON = {
 };
 
 const PLANNED = {
-  mining: { phase: 2, title: 'Mining', intro: 'Start, stop, pause and resume mining with engines you can inspect.', items: [
-    'XMRig for CPU (RandomX, GhostRider), downloaded only from the official GitHub release and verified against the signed SHA256SUMS',
-    'GPU engines for NVIDIA and AMD, after licence, fee and security review',
-    'Pool setup with fees shown before you start, plus failover pools',
-    'Automatic restart after crashes, and pausing above your temperature limits',
-    'A short benchmark that confirms each algorithm really works on your hardware'] },
   profit: { phase: 3, title: 'Profitability', intro: 'Compares real net returns, not advertised gross revenue.', items: [
     'Price, difficulty, network hashrate and block reward, each shown with its source and timestamp',
     'Your measured hashrate and power draw, electricity cost, pool and conversion fees, payout minimums',
@@ -219,10 +213,84 @@ async function tick() {
     spark($('#spark-mem'), history.mem, '#c7cdd6');
     spark($('#spark-gpu'), history.gpu, '#ecd8a8');
   }
+  renderMining(await window.beam.minerStatus());
   renderUpdate(await window.beam.updateStatus());
   const log = await window.beam.networkLog();
   $('#net-count').textContent = log.length;
   $('#net-pill .dot').className = `dot ${log.some(r => r.action === 'blocked') ? 'dot-warn' : 'dot-ok'}`;
+}
+
+// ---------- Mining ----------
+const fmtHr = h => (h == null ? '—' : h >= 1000 ? `${(h / 1000).toFixed(2)} kH/s` : `${h.toFixed(0)} H/s`);
+const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
+const ipcMsg = err => err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+async function renderEngine() {
+  const e = await window.beam.engineStatus();
+  kv($('#engine-kv'), [['Engine', `${e.name} ${e.version}`], ['License', e.license], ['Fee', e.fee],
+    ['Status', { ready: 'Installed and verified', 'not-installed': 'Not installed', blocked: 'Blocked by antivirus', removed: 'Removed by antivirus', tampered: 'Changed since install' }[e.state] ?? e.state],
+    ['Folder', e.dir]]);
+  $('#engine-msg').textContent = e.message ?? '';
+  $('#engine-install').hidden = e.state === 'ready';
+  $('#engine-allow').hidden = !['blocked', 'removed'].includes(e.state);
+  $('#mine-start').disabled = e.state !== 'ready';
+  return e;
+}
+
+function renderMining(m) {
+  const on = m.running;
+  $('#mining-pill-text').textContent = on ? (m.stats?.hashrate?.[0] ? `Mining · ${fmtHr(m.stats.hashrate[0])}` : 'Mining · starting') : 'Not mining';
+  $('#mining-pill .dot').className = `dot ${on ? 'dot-ok' : 'dot-idle'}`;
+  if ($('#page-mining').hidden) return;
+  $('#mine-start').hidden = on;
+  $('#mine-stop').hidden = !on;
+  if (m.error) $('#mine-msg').textContent = m.error;
+  const s = m.stats;
+  $('#m-hr').textContent = fmtHr(s?.hashrate?.[0]);
+  $('#m-hr-sub').textContent = on ? `60 s avg ${fmtHr(s?.hashrate?.[1])} · ${m.threads} threads` : 'Not mining';
+  $('#m-shares').textContent = s ? `${s.sharesGood}` : '—';
+  $('#m-shares-sub').textContent = s ? `${s.sharesTotal - s.sharesGood} rejected${s.avgTime ? ` · one every ${s.avgTime}s` : ''}` : '';
+  $('#m-pool').textContent = m.pool ? `${m.pool.name} → ${m.pool.coin}` : '—';
+  $('#m-pool-sub').textContent = m.pool ? `${m.pool.fee}${s?.ping != null ? ` · ping ${s.ping} ms` : ''}` : '';
+  $('#m-up').textContent = s ? fmtDur(s.uptime) : '—';
+  $('#m-up-sub').textContent = s?.hugePages ? `huge pages ${s.hugePages[0]}/${s.hugePages[1]}` : '';
+  $('#m-payout').textContent = m.pool ? `${m.pool.name}: ${m.pool.payout} Check your balance at ${m.pool.dashboard}` : '';
+  const pre = $('#m-log');
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+  pre.textContent = m.log.length ? m.log.join('\n') : 'Nothing yet.';
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function wireMining() {
+  const form = $('#mine-form');
+  if (CONFIG.mining?.address) form.address.value = CONFIG.mining.address;
+  if (CONFIG.mining?.worker) form.worker.value = CONFIG.mining.worker;
+  $('#engine-install').addEventListener('click', async () => {
+    $('#engine-install').disabled = true;
+    $('#engine-msg').textContent = 'Downloading XMRig and checking its SHA-256…';
+    let failed = null;
+    try { await window.beam.installEngine(); } catch (err) { failed = ipcMsg(err); }
+    $('#engine-install').disabled = false;
+    const e = await renderEngine();
+    if (failed) $('#engine-msg').textContent = failed;
+    else if (e.state === 'ready') $('#engine-msg').textContent = 'Verified against XMRig\'s published SHA-256. Ready.';
+  });
+  $('#engine-allow').addEventListener('click', async () => {
+    const folder = await window.beam.allowEngineInDefender();
+    $('#engine-msg').textContent = `Approve the Windows prompt to exclude ${folder}, then click Download again.`;
+  });
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    $('#mine-msg').textContent = 'Starting…';
+    try {
+      const m = await window.beam.startMining({ address: form.address.value.trim(), worker: form.worker.value.trim() });
+      $('#mine-msg').textContent = '';
+      renderMining(m);
+    } catch (err) { $('#mine-msg').textContent = ipcMsg(err); }
+  });
+  $('#mine-stop').addEventListener('click', async () => { renderMining(await window.beam.stopMining()); $('#mine-msg').textContent = 'Stopped.'; });
+  window.addEventListener('hashchange', () => { if (location.hash === '#mining') renderEngine(); });
+  if (location.hash === '#mining') renderEngine();
 }
 
 // ---------- Transparency ----------
@@ -330,6 +398,7 @@ async function boot() {
   fillSettings();
   refreshKeyStatus();
   renderDevice();
+  wireMining();
 
   try {
     renderHardware(await window.beam.hardware());

@@ -21,14 +21,14 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [x] Accepts all Google AI Studio key formats
 
 ## Phase 2: Mining infrastructure
-- [ ] Engine manifests + verified download (SHA-256 + XMRig GPG-signed SHA256SUMS)
-- [ ] XMRig CPU mining (RandomX/XMR) with pool presets, fees shown before start
-- [ ] Explicit "Start mining" consent dialog: engine, pool, wallet, hardware, fees
-- [ ] Process supervisor: start/stop/pause/resume, crash restart with backoff, log viewer
-- [ ] Temperature and resource guard (pause above limits)
+- [x] Engine manifest + verified download (SHA-256 pinned from XMRig's SHA256SUMS; GPG check of SHA256SUMS still to do)
+- [x] XMRig CPU mining (RandomX) with pool presets (MoneroOcean XMR, unMineable BTC), fees shown before start
+- [x] Explicit consent before starting (checkbox on the Mining page)
+- [x] Process supervisor: start/stop, crash restart with backoff, log viewer (pause/resume still to do)
+- [x] Temperature guard (stops above the CPU limit where Windows reports temperature)
 - [ ] Benchmark per algorithm, results stored
 - [ ] xmrig-cuda (NVIDIA) and OpenCL (AMD) GPU mining
-- [ ] Defender guidance (user-approved exclusion, never silent)
+- [x] Defender guidance (user-approved exclusion of the engine folder only, never silent)
 
 ## Phase 3: Profitability engine + BEAM Intelligence
 - [ ] Data providers with source + timestamp: CoinGecko (prices), network stats from pool/explorer APIs

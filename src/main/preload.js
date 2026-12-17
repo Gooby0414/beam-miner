@@ -21,4 +21,10 @@ contextBridge.exposeInMainWorld('beam', {
   checkForUpdates: call('update:check'),
   installUpdate: call('update:install'),
   deviceInfo: call('device:info'),
+  engineStatus: call('engine:status'),
+  installEngine: call('engine:install'),
+  allowEngineInDefender: call('engine:allowDefender'),
+  minerStatus: call('miner:status'),
+  startMining: call('miner:start'),
+  stopMining: call('miner:stop'),
 });

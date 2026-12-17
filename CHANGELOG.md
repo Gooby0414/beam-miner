@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-17
+### Added
+- CPU mining (Phase 2, first part). XMRig 6.27.0 is downloaded on demand from its official GitHub release and checked against its published SHA-256 before extraction. Its exe hash is re-checked before every start.
+- Payout to a receiving address only: XMR through MoneroOcean (0% fee) or BTC through unMineable (1% fee, works with a Robinhood BTC deposit address). The pool is picked from the address format.
+- Mining page: consent checkbox, live hashrate, shares, pool and XMRig output. A topbar pill shows when mining is on.
+- XMRig runs as a visible xmrig.exe at below-normal priority. Its local stats API is bound to 127.0.0.1 with a random token. It restarts after crashes (gives up after 5 in 10 minutes), stops when the app closes, and stops above the CPU temperature limit where Windows reports it. Windows is kept from sleeping while mining.
+- Antivirus handling: if Windows Security quarantines XMRig, the app says so plainly and offers to exclude only the engine folder (Windows admin prompt).
+
 ## [0.2.2] - 2026-12-16
 - Test build to prove the hands-free update path (0.2.1 updated itself to 0.2.2 on close).
 

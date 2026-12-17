@@ -7,7 +7,7 @@
 //   (visible on the Transparency page). Phase 1 makes no network connections at all.
 // - No remote access, no telemetry, no auto-start unless the user turns it on.
 
-const { app, BrowserWindow, ipcMain, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, session, shell, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const hardware = require('./hardware');
 const caps = require('./capabilities');
@@ -15,6 +15,8 @@ const config = require('./config');
 const { createStore } = require('./secrets');
 const net = require('./net');
 const { createUpdater } = require('./updater');
+const { createEngines } = require('./engines');
+const { createMiner } = require('./miner');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const VERSION = require('../../package.json').version;
@@ -27,6 +29,9 @@ let settings;
 let secrets;
 let hwCache = null;
 let updater;
+let engines;
+let miner;
+let sleepBlock = null;
 
 async function getHardware(force = false) {
   if (!hwCache || force) {
@@ -104,6 +109,30 @@ handle('update:check', () => updater.check());
 handle('update:install', () => updater.install());
 handle('device:info', () => ({ id: settings.device.id, name: settings.device.name || os.hostname(), hostname: os.hostname(), platform: process.platform }));
 handle('app:openData', () => shell.openPath(dataDir));
+handle('engine:status', () => engines.status());
+handle('engine:install', () => engines.install());
+handle('engine:allowDefender', () => engines.requestDefenderExclusion());
+handle('miner:status', () => miner?.status() ?? { running: false, log: [] });
+handle('miner:start', async ({ address, worker }) => {
+  const eng = await engines.status();
+  if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
+  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null });
+  config.save(configFile, settings);
+  const { recommendedLimits } = await getHardware();
+  const threads = settings.limits.cpuThreads ?? recommendedLimits.cpuThreads;
+  miner = miner?.exePath === eng.exePath ? miner : Object.assign(createMiner({ exePath: eng.exePath, workDir: path.join(dataDir, 'mining'), onEvent: miningChanged }), { exePath: eng.exePath });
+  miner.start({ address, worker, threads });
+  const pool = miner.status().pool;
+  net.record({ method: 'STRATUM', url: `stratum+tcp://${pool.url}`, purpose: `Mining pool ${pool.name} (XMRig connects directly)`, action: 'allowed' });
+  return miner.status();
+});
+handle('miner:stop', () => { miner?.stop(); return miner?.status(); });
+
+// Keep Windows awake while mining (the screen may still turn off), and stop XMRig with the app.
+function miningChanged(evt) {
+  if (evt === 'started' && sleepBlock === null) sleepBlock = powerSaveBlocker.start('prevent-app-suspension');
+  if (evt === 'stopped' && sleepBlock !== null) { powerSaveBlocker.stop(sleepBlock); sleepBlock = null; }
+}
 
 app.on('second-instance', () => {
   const [w] = BrowserWindow.getAllWindows();
@@ -120,13 +149,26 @@ app.whenReady().then(() => {
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
+  engines = createEngines(dataDir);
+  createMiner({ exePath: null, workDir: path.join(dataDir, 'mining') }).killStray(); // an XMRig left over from a crash
+  // Temperature guard: stop mining above the user's CPU limit (only where Windows reports CPU temperature).
+  setInterval(async () => {
+    if (!miner?.status().want) return;
+    const { hw } = await getHardware();
+    const t = (await hardware.telemetry(hw.cpu.tempAvailable)).cpu.tempC;
+    if (t != null && t > settings.limits.cpuMaxTempC) miner.stop(`Stopped: CPU reached ${Math.round(t)} °C, above your ${settings.limits.cpuMaxTempC} °C limit.`);
+  }, 15000);
   const localFolder = settings.updates.localFolder;
   updater = createUpdater(app, VERSION, { localFolder });
   const autoCheck = () => { if (settings.updates.autoCheck && app.isPackaged) updater.check(); };
-  setTimeout(autoCheck, localFolder ? 3000 : 15000);
+  // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).
+  setTimeout(async () => {
+    if (!settings.updates.autoCheck || !app.isPackaged) return;
+    if ((await updater.check()).status === 'ready' && !miner?.status().want) updater.install();
+  }, localFolder ? 3000 : 15000);
   // Local builds are a file read, so check every minute; GitHub every 6 hours.
   setInterval(autoCheck, localFolder ? 60 * 1000 : 6 * 60 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { updater?.installOnQuit(); });
+app.on('will-quit', () => { miner?.stop(); updater?.installOnQuit(); });

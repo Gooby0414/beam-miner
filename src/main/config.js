@@ -21,6 +21,8 @@ const SCHEMA = {
   'updates.autoCheck': { type: 'boolean', def: true },
   // Developer channel: a local build folder (signed builds only). Set in settings.json, not from the UI.
   'updates.localFolder': { type: 'string', maxLength: 260, def: null, nullable: true, readonly: true },
+  'mining.address': { type: 'string', maxLength: 128, def: null, nullable: true }, // receiving address only
+  'mining.worker': { type: 'string', maxLength: 32, def: null, nullable: true },
   'device.name': { type: 'string', maxLength: 64, def: null, nullable: true },
   'device.id': { type: 'uuid', def: null, nullable: true, readonly: true }, // set once by the app
 };

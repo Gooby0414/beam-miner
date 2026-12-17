@@ -8,8 +8,8 @@ Verify what BEAM Miner does yourself instead of trusting claims. Each item says 
 |---|---|---|---|
 | api.github.com, github.com, objects/release-assets.githubusercontent.com | Check for and download signed updates from the official repo | Every 6 h if "Check automatically" is on (default), or when you click Check now | **Implemented**, logged on the Transparency page |
 | *(anything else)* | — | — | **Blocked**: the UI has CSP `connect-src 'none'` and a request blocker; the main process uses an HTTPS host allowlist (`src/main/net.js`) |
-| github.com (xmrig/xmrig releases) | Download mining engines from official releases | When you install an engine | Planned (Phase 2) |
-| Your chosen mining pool | Submit shares (Stratum) | Only while mining | Planned (Phase 2) |
+| github.com (xmrig/xmrig releases) | Download mining engines from official releases | When you install an engine | Implemented: SHA-256 pinned in src/main/engines.js |
+| Your chosen mining pool | Submit shares (Stratum) | Only while mining | Implemented: XMRig connects directly to MoneroOcean (XMR) or unMineable (BTC); logged in the app |
 | api.coingecko.com + pool/explorer APIs | Prices and network stats | When profitability is enabled | Planned (Phase 3) |
 | generativelanguage.googleapis.com | Gemini, with **your** key | Only when you use BEAM Intelligence | Planned (Phase 3) |
 

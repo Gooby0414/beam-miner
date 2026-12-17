@@ -124,3 +124,11 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .planned-list { margin: 10px 0 0; padding-left: 18px; color: var(--muted); line-height: 1.7; }
 
 @media (max-width: 1200px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .meters { grid-template-columns: repeat(2, 1fr); } }
+
+/* Mining */
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 16px 0; }
+.small-value { font-size: 17px !important; }
+.log { margin: 0; max-height: 320px; overflow: auto; background: #030306; border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 12px/1.5 "Geist Mono", Consolas, monospace; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.form label.toggle { flex-direction: row; align-items: flex-start; gap: 10px; }
+.form label.toggle input { margin-top: 3px; }
