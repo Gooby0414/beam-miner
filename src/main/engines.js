@@ -27,6 +27,20 @@ const XMRIG = {
 };
 
 // NVIDIA GPU support: XMRig's official CUDA plugin (a DLL that xmrig.exe loads). CUDA 12.9 build needs driver 576+.
+// Closed-source but widely used multi-algorithm miner; used for GPU algorithms XMRig lacks (evrprogpow, meowpow, yescrypt).
+// Not wired into mining yet: its options and API must be checked on a real run first.
+const SRBMINER = {
+  id: 'srbminer',
+  name: 'SRBMiner-MULTI',
+  version: '3.9.8',
+  license: 'Proprietary freeware (closed source)',
+  fee: '0.85% built in for the algorithms BEAM Miner uses',
+  url: 'https://github.com/doktor83/SRBMiner-Multi/releases/download/3.9.8/SRBMiner-Multi-3-9-8-win64.zip',
+  // GitHub's asset digest for that file, and matched by a download on 2026-12-17
+  sha256: 'b42bc2312d3d1070097e8690087026bebb434feb0258e02abc08938bef5e2aab',
+  exe: 'SRBMiner-Multi-3-9-8\\SRBMiner-MULTI.exe',
+};
+
 const XMRIG_CUDA = {
   id: 'xmrig-cuda',
   name: 'XMRig CUDA plugin',
@@ -151,4 +165,4 @@ function requestHugePages(markerFile) {
   });
 }
 
-module.exports = { createEngines, XMRIG, XMRIG_CUDA, sha256File, hugePagesStatus, requestHugePages };
+module.exports = { createEngines, XMRIG, XMRIG_CUDA, SRBMINER, sha256File, hugePagesStatus, requestHugePages };

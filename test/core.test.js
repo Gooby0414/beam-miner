@@ -233,3 +233,18 @@ test('earnings ledger: lifetime never drops after a payout clears the pending ba
     assert.equal(e.cached('addr').usd, 50000);
   } finally { net.request = real; }
 });
+
+test('optimizer: ranks by real 24h pay x this card hashrate, skips dead algos, and does not flap', () => {
+  const { rank, choose } = require('../src/main/optimizer');
+  const status = {
+    kawpow:     { port: 1325, mbtc_mh_factor: 1000, actual_last24h: 0.1, estimate_current: 0.12, fees: 1, workers: 139 },
+    evrprogpow: { port: 1330, mbtc_mh_factor: 1000, actual_last24h: 0.3, estimate_current: 0.28, fees: 1, workers: 43 },
+    meowpow:    { port: 1327, mbtc_mh_factor: 1000, actual_last24h: 0.9, estimate_current: 0.2, fees: 1, workers: 2 },
+  };
+  const rows = rank(status, { kawpow: 37.5e6, evrprogpow: 30e6, meowpow: 36e6 });
+  // kawpow: 0.0375 GH x 0.1 mBTC = 3.75e-6 BTC/day before fees
+  assert.ok(Math.abs(rows.find(r => r.algo === 'kawpow').btcPerDay - 3.75e-6 * 0.99 * 0.99) < 1e-12);
+  assert.equal(choose(rows, null).algo, 'evrprogpow'); // meowpow pays most but has too few workers to trust
+  assert.equal(choose(rank(status, { kawpow: 37.5e6, evrprogpow: 13e6 }), 'kawpow').algo, 'kawpow'); // 4% better is not worth a restart
+  assert.equal(choose(rank(status, { kawpow: 37.5e6 }), 'evrprogpow').algo, 'kawpow'); // current one no longer measured: take what we have
+});
