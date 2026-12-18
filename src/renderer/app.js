@@ -311,7 +311,7 @@ function renderHugePages(h) {
 function renderEarnings(e) {
   if (!e) return;
   const c = e.coin;
-  $('#earn-life').textContent = coinAmt(e.lifetime, c); $('#earn-life-usd').textContent = usdAmt(e.lifetime, e.usd);
+  $('#earn-life').textContent = coinAmt(e.lifetime, c); $('#earn-life-usd').textContent = usdAmt(e.lifetime, e.usd) + (e.unconfirmed ? ` · + ${coinAmt(e.unconfirmed, c)} being confirmed` : '');
   $('#earn-pending').textContent = coinAmt(e.pending, c); $('#earn-pending-usd').textContent = usdAmt(e.pending, e.usd);
   $('#earn-paid').textContent = coinAmt(e.paid, c); $('#earn-paid-usd').textContent = usdAmt(e.paid, e.usd);
   const next = e.sources.filter(s => s.threshold).sort((a, b) => (b.pending / b.threshold) - (a.pending / a.threshold))[0];

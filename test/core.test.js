@@ -283,3 +283,21 @@ test('zpool names are case-sensitive; SRBMiner gets its own lowercase name and t
   assert.equal(a[a.indexOf('--algorithm') + 1], 'yespowerr16');
   assert.equal(a[a.indexOf('--pool') + 1], 'yespowerr16.na.mine.zpool.ca:6534');
 });
+
+test('earnings ledger: lifetime never drops when zpool shrinks its unsold estimate', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const net = require('../src/main/net');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-earn-'));
+  let unsold = 0.0004;
+  const orig = net.request;
+  net.request = async url => ({ ok: true, json: async () => url.includes('zpool') ? { unpaid: 0.0001, unsold, paidtotal: 0 }
+    : url.includes('coingecko') ? { bitcoin: { usd: 1 } } : url.includes('/v4/address') ? { data: { uuid: 'u', balance: 0 } } : { data: { paid: 0 } } });
+  try {
+    const e = require('../src/main/earnings').createEarnings(dir, () => 'BTC');
+    const a = await e.refresh('addr');
+    unsold = 0.0001;
+    const b = await e.refresh('addr');
+    assert.ok(b.lifetime >= a.lifetime);
+    assert.ok(Math.abs(b.unconfirmed - 0.0001) < 1e-12);
+  } finally { net.request = orig; }
+});

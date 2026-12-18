@@ -63,8 +63,11 @@ function createEarnings(dataDir, coinFor) {
       : { ...(prev.sources[i] || {}), error: String(r.reason?.message || r.reason) }); // keep last good numbers if a pool is down
     const pending = sources.reduce((t, s) => t + num(s.pending), 0);
     const paid = sources.reduce((t, s) => t + num(s.paid), 0);
+    const unconfirmed = sources.reduce((t, s) => t + num(s.unconfirmed), 0);
+    const confirmed = pending - unconfirmed;
     const entry = { ...prev, coin, updated: new Date().toISOString(), sources, pending, paid,
-      lifetime: pending + paid, usd: usd || prev.usd || null };
+      // Lifetime counts only confirmed coins (zpool's unsold estimate can shrink), so it never goes down.
+      lifetime: Math.max(num(prev.confirmedLifetime), confirmed + paid), confirmedLifetime: Math.max(num(prev.confirmedLifetime), confirmed + paid), unconfirmed, usd: usd || prev.usd || null };
     ledger[address] = entry;
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(ledger, null, 2));

@@ -2,6 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.2.18
+- Lifetime earned never goes down: it counts confirmed coins only. zpool's not-yet-exchanged estimate is shown next to it as "being confirmed".
+
 ## 0.2.17
 - Closing the window while mining keeps mining in the system tray (gold ring icon, "still mining" notice). Right-click the icon to stop.
 - Mining resumes by itself when the app reopens after an update (or any close while mining).
