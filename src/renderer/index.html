@@ -241,6 +241,12 @@
           <div class="card stat"><div class="sub">Pool</div><div class="value small-value" id="m-pool">—</div><div class="sub" id="m-pool-sub"></div></div>
         </div>
         <p class="muted small" id="m-payout"></p>
+        <div class="card" id="gpu-plan" hidden>
+          <h3>GPU auto-switch</h3>
+          <p class="small" id="gpu-plan-why"></p>
+          <table class="plan-table"><thead><tr><th>Algorithm</th><th>Your GPU</th><th>Pays (after fees)</th><th>Engine</th></tr></thead><tbody id="gpu-plan-table"></tbody></table>
+          <p class="muted small">From zpool's real payouts over the last 24 hours times your GPU's measured speed. Rechecked every 15 minutes; it only switches for 10% more.</p>
+        </div>
         <div class="card" id="earn-card">
           <div class="row-between"><h3>Your earnings</h3><button class="btn" id="earn-refresh">Refresh</button></div>
           <div class="grid g4">

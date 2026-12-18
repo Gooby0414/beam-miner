@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-17
+### Added
+- GPU auto-switch for BTC payouts: mines whichever zpool algorithm pays the most for your card (real 24 h pay times your GPU's measured hashrate, after pool and engine fees), rechecks every 15 minutes, and switches only for 10%+ more. Algorithms not yet measured on your card are mined for 5 minutes first. The Mining page shows the table and the reason.
+- SRBMiner-MULTI 3.9.8 as an optional second GPU engine (evrprogpow, meowpow, yescrypt), from its official GitHub release with SHA-256 pinned. Closed source, 0.85% fee, never run as admin, MSR tweaks off. Without it the GPU still mines KawPow with XMRig.
+
 ## [0.2.14] - 2026-12-17
 ### Added
 - Earnings card on the Mining page: lifetime earned, waiting to be paid, already paid, and progress to the next payout, in BTC or XMR and USD. Read from the pools' public APIs by receiving address. Totals are saved in `earnings.json` in the app data folder, which updates never touch, and the lifetime total never goes backwards.

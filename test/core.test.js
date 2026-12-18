@@ -248,3 +248,16 @@ test('optimizer: ranks by real 24h pay x this card hashrate, skips dead algos, a
   assert.equal(choose(rank(status, { kawpow: 37.5e6, evrprogpow: 13e6 }), 'kawpow').algo, 'kawpow'); // 4% better is not worth a restart
   assert.equal(choose(rank(status, { kawpow: 37.5e6 }), 'evrprogpow').algo, 'kawpow'); // current one no longer measured: take what we have
 });
+
+test('SRBMiner args: zpool route for the chosen algo, BTC payout, GPU-only, no MSR tweaks, local API', () => {
+  const { buildSrbArgs, poolInfo } = require('../src/main/miner');
+  const a = buildSrbArgs({ address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', algo: 'evrprogpow', port: 1330, logFile: 'x.log' });
+  const arg = k => a[a.indexOf(k) + 1];
+  assert.equal(arg('--pool'), 'evrprogpow.na.mine.zpool.ca:1330');
+  assert.equal(arg('--wallet'), '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa');
+  assert.match(arg('--password'), /^c=BTC,ID=pc$/);
+  for (const f of ['--disable-cpu', '--disable-msr-tweaks']) assert.ok(a.includes(f), f);
+  assert.ok(!a.includes('--api-enable'), 'SRBMiner API listens on all interfaces; must stay off');
+  assert.equal(poolInfo('BTC', 'gpu', 'evrprogpow', 1330).url, 'evrprogpow.na.mine.zpool.ca:1330');
+  assert.equal(poolInfo('XMR', 'gpu', 'evrprogpow', 1330).url, require('../src/main/miner').POOLS.XMR.gpu.url); // XMR never rerouted
+});

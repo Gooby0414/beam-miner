@@ -15,9 +15,10 @@ const config = require('./config');
 const { createStore } = require('./secrets');
 const net = require('./net');
 const { createUpdater } = require('./updater');
-const { createEngines, XMRIG_CUDA, hugePagesStatus, requestHugePages } = require('./engines');
+const { createEngines, XMRIG_CUDA, SRBMINER, hugePagesStatus, requestHugePages } = require('./engines');
+const { rank, choose, createBenchmarks, GPU_ALGOS } = require('./optimizer');
 const { createEarnings } = require('./earnings');
-const { createMiner } = require('./miner');
+const { createMiner, coinFor } = require('./miner');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const VERSION = require('../../package.json').version;
@@ -33,12 +34,16 @@ let hwCache = null;
 let updater;
 let engines;
 let cudaEngine;
+let srbEngine;
+const benchmarks = createBenchmarks(dataDir);
+// What the GPU auto-switch chose and why, shown on the Mining page.
+let gpuPlan = null; // { algo, port, srb, why, ranking, calibrating, checkedAt, nextCheckAt, address, worker }
 const miners = { cpu: null, gpu: null };
 // Engines and mining files live here. Default: the app data folder. settings.json "engines.folder" can move them,
 // e.g. into a folder already excluded from antivirus, so Windows Security stops quarantining miners.
 const runtimeDir = () => settings.engines.folder || dataDir;
 const anyMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
-const stopAll = reason => { miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
+const stopAll = reason => { gpuPlan = null; miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
 let sleepBlock = null;
 let restartingForUpdate = false;
 // Plain-text diagnostics (no addresses, no keys): why the app started, updated or stopped. Lives next to settings.json.
@@ -122,11 +127,12 @@ handle('update:install', () => updater.install());
 handle('device:info', () => ({ id: settings.device.id, name: settings.device.name || os.hostname(), hostname: os.hostname(), platform: process.platform }));
 handle('app:openData', () => shell.openPath(dataDir));
 const hasNvidia = async () => (await getHardware()).hw.gpus.some(g => g.vendor === 'nvidia');
-handle('engine:status', async () => ({ ...(await engines.status()), cuda: (await hasNvidia()) ? await cudaEngine.status() : null }));
+handle('engine:status', async () => ({ ...(await engines.status()), cuda: (await hasNvidia()) ? await cudaEngine.status() : null, srb: (await hasNvidia()) ? await srbEngine.status() : null }));
 handle('engine:install', async () => {
   const s = await engines.status();
   if (s.state !== 'ready') await engines.install();
   if (await hasNvidia() && (await cudaEngine.status()).state !== 'ready') await cudaEngine.install();
+  if (await hasNvidia() && (await srbEngine.status()).state !== 'ready') await srbEngine.install();
 });
 handle('engine:allowDefender', () => engines.requestDefenderExclusion());
 const hugePagesMarker = () => path.join(dataDir, 'huge-pages-granted');
@@ -135,7 +141,7 @@ handle('engine:enableHugePages', async () => { const r = await requestHugePages(
 handle('earnings:cached', () => settings.mining.address ? earnings.cached(settings.mining.address) : null);
 handle('earnings:refresh', () => { if (!settings.mining.address) throw new Error('Start mining once so the app knows your receiving address.'); return earnings.refresh(settings.mining.address); });
 const idle = { running: false, want: false, log: [] };
-handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }));
+handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plan: gpuPlan && miners.gpu?.status().want ? publicPlan() : null }));
 handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
   const eng = await engines.status();
@@ -149,15 +155,94 @@ handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {
   const run = (device, extra) => {
     miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, ...extra });
     miners[device].start({ address, worker, threads });
-    const pool = miners[device].status().pool;
-    net.record({ method: 'STRATUM', url: `stratum+tcp://${pool.url}`, purpose: `Mining pool ${pool.name}, ${device.toUpperCase()} (XMRig connects directly)`, action: 'allowed' });
+    recordStratum(device);
   };
   // Validate the GPU route before starting anything, so a BTC address doesn't leave the CPU half started.
-  if (useGpu && !miners.gpu?.status().want) run('gpu', { cudaLoader: cuda.exePath });
+  if (useGpu && !miners.gpu?.status().want) {
+    if (coinFor(address) === 'BTC') await startGpuAuto(address, worker, eng.exePath, cuda.exePath);
+    else run('gpu', { cudaLoader: cuda.exePath });
+  }
   if (useCpu && !miners.cpu?.status().want) run('cpu', {});
-  return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle };
+  return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plan: gpuPlan ? publicPlan() : null };
 });
 handle('miner:stop', () => { stopAll(); return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }; });
+
+function recordStratum(device) {
+  const s = miners[device].status();
+  net.record({ method: 'STRATUM', url: `stratum+tcp://${s.pool.url}`, purpose: `Mining pool ${s.pool.name}, ${device.toUpperCase()} (${s.engine} connects directly)`, action: 'allowed' });
+}
+
+// ---- GPU auto-switch (BTC payouts on zpool) ----
+// Mines whichever algorithm pays the most BTC for THIS card: zpool's real 24 h pay x this card's measured hashrate.
+// Algorithms never measured on this card are mined for a few minutes first to measure them.
+const CALIBRATE_MS = 5 * 60 * 1000;
+const RECHECK_MS = 15 * 60 * 1000;
+
+async function zpoolStatus() {
+  const res = await net.request('https://zpool.ca/api/status', { purpose: 'zpool payouts per algorithm (GPU auto-switch)', accept: 'application/json', timeoutMs: 20000 });
+  if (!res.ok) throw new Error(`zpool answered ${res.status}`);
+  return res.json();
+}
+
+async function planGpu(current) {
+  const status = await zpoolStatus();
+  const srbReady = (await srbEngine.status()).state === 'ready';
+  const algos = Object.fromEntries(Object.entries(GPU_ALGOS).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady)));
+  const bench = benchmarks.all();
+  const ranking = rank(status, bench, algos);
+  const toMeasure = Object.keys(algos).find(a => !bench[a] && Number(status[a].workers) >= 5);
+  const pick = (algo, why, calibrating = false) => ({ algo, port: status[algo]?.port ?? 1325, srb: GPU_ALGOS[algo].engine === 'srbminer', why, ranking, calibrating });
+  if (toMeasure) return pick(toMeasure, `Measuring your GPU on ${toMeasure} for about 5 minutes, so it can be compared with the others.`, true);
+  const best = choose(ranking, current);
+  if (!best) return pick('kawpow', 'No usable pay data from zpool right now, so mining KawPow.');
+  const second = ranking.find(r => r.usable && r.algo !== best.algo);
+  const why = best.algo === current && ranking[0].algo !== current
+    ? `Staying on ${best.algo}: ${ranking[0].algo} pays under 10% more, not worth a restart.`
+    : `${best.algo} pays the most for your GPU right now${second ? `, ${Math.round((best.btcPerDay / second.btcPerDay - 1) * 100)}% more than ${second.algo}` : ''}.`;
+  return pick(best.algo, why);
+}
+
+async function startGpuAuto(address, worker, xmrigExe, cudaLoader) {
+  let plan;
+  try { plan = await planGpu(null); }
+  catch { plan = { algo: 'kawpow', port: 1325, srb: false, why: 'zpool stats unavailable, so mining KawPow until the next check.', ranking: [] }; }
+  launchGpu(plan, address, worker, xmrigExe, cudaLoader);
+}
+
+function launchGpu(plan, address, worker, xmrigExe, cudaLoader) {
+  const srb = plan.srb ? srbEngine.status() : null;
+  return Promise.resolve(srb).then(s => {
+    miners.gpu = createMiner({ device: 'gpu', exePath: xmrigExe, cudaLoader, srbExePath: s?.exePath ?? null, workDir: path.join(runtimeDir(), 'mining', `gpu-${plan.algo}`), onEvent: miningChanged });
+    miners.gpu.start({ address, worker, algo: plan.algo, port: plan.port, srb: plan.srb });
+    recordStratum('gpu');
+    const now = Date.now();
+    gpuPlan = { ...plan, address, worker, xmrigExe, cudaLoader, checkedAt: new Date(now).toISOString(), nextCheckAt: now + (plan.calibrating ? CALIBRATE_MS : RECHECK_MS) };
+    diag(`gpu auto: ${plan.algo}${plan.calibrating ? ' (measuring)' : ''}`);
+  });
+}
+
+const publicPlan = () => ({ algo: gpuPlan.algo, why: gpuPlan.why, calibrating: Boolean(gpuPlan.calibrating), checkedAt: gpuPlan.checkedAt,
+  ranking: (gpuPlan.ranking || []).map(r => ({ algo: r.algo, engine: r.engine, hashrate: r.hashrate, btcPerDay: r.btcPerDay, usable: r.usable })) });
+
+/** Every minute while the GPU mines for BTC: record its hashrate, and re-plan when a check is due. */
+async function gpuAutoTick() {
+  const g = miners.gpu?.status();
+  if (!gpuPlan || !g?.want || g.algo !== gpuPlan.algo) return;
+  const hs = g.stats?.hashrate?.[1];
+  if (g.stats?.uptime > 150 && hs > 0) benchmarks.record(gpuPlan.algo, hs);
+  if (Date.now() < gpuPlan.nextCheckAt) return;
+  try {
+    const plan = await planGpu(gpuPlan.algo);
+    if (plan.algo === gpuPlan.algo) { gpuPlan = { ...gpuPlan, ...plan, checkedAt: new Date().toISOString(), nextCheckAt: Date.now() + RECHECK_MS }; return; }
+    const { address, worker, xmrigExe, cudaLoader } = gpuPlan;
+    miners.gpu.stop();
+    await new Promise(r => setTimeout(r, 4000)); // let the old miner release the GPU
+    if (gpuPlan) await launchGpu(plan, address, worker, xmrigExe, cudaLoader); // unless the user pressed Stop meanwhile
+  } catch (err) {
+    gpuPlan.nextCheckAt = Date.now() + RECHECK_MS;
+    diag(`gpu auto check failed: ${err.message}`);
+  }
+}
 
 // Keep Windows awake while mining (the screen may still turn off), and stop XMRig with the app.
 function miningChanged() {
@@ -183,7 +268,17 @@ app.whenReady().then(() => {
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
   engines = createEngines(runtimeDir());
   cudaEngine = createEngines(runtimeDir(), XMRIG_CUDA);
-  for (const d of ['mining', 'mining/cpu', 'mining/gpu']) createMiner({ exePath: null, workDir: path.join(runtimeDir(), d) }).killStray(); // XMRig left over from a crash
+  srbEngine = createEngines(runtimeDir(), SRBMINER);
+  setInterval(gpuAutoTick, 60 * 1000);
+  // Users who already installed the engines get the GPU auto-switch engine without clicking anything (same pinned-hash check).
+  setTimeout(async () => {
+    try {
+      if ((await engines.status()).state === 'ready' && await hasNvidia() && (await srbEngine.status()).state === 'not-installed') {
+        diag('installing SRBMiner for GPU auto-switch'); await srbEngine.install();
+      }
+    } catch (err) { diag(`SRBMiner install failed: ${err.message}`); }
+  }, 20000);
+  for (const d of ['mining', 'mining/cpu', 'mining/gpu', ...Object.keys(GPU_ALGOS).map(a => `mining/gpu-${a}`)]) createMiner({ exePath: null, workDir: path.join(runtimeDir(), d) }).killStray(); // XMRig left over from a crash
   // Temperature guard: stop CPU or GPU mining above the user's limits (CPU only where Windows reports its temperature).
   setInterval(async () => {
     if (!anyMining()) return;

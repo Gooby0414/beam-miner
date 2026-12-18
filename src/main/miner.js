@@ -53,6 +53,25 @@ const POOLS = {
 /** Which payout coin an address belongs to, or null. */
 const coinFor = address => Object.keys(POOLS).find(c => POOLS[c].address.test(address)) ?? null;
 
+/** The pool route for this coin/device; for BTC on the GPU the optimizer can pick another zpool algorithm. */
+function routeFor(coin, device, algo = null, port = null) {
+  const r = POOLS[coin][device];
+  if (!(coin === 'BTC' && device === 'gpu' && algo && port)) return r;
+  return { ...r, url: `${algo}.na.mine.zpool.ca:${port}`, algo, label: algo };
+}
+
+/**
+ * SRBMiner-MULTI command line: GPU only, NVIDIA only, no CPU or MSR changes.
+ * No --api-enable: its API listens on every network interface (0.0.0.0) with no way to limit it to this PC,
+ * so stats are read from its log file instead.
+ */
+function buildSrbArgs({ address, worker, algo, port, logFile }) {
+  const r = routeFor('BTC', 'gpu', algo, port);
+  return ['--algorithm', algo, '--pool', r.url, '--wallet', r.user(address, worker), '--password', r.pass(worker),
+    '--disable-cpu', '--disable-gpu-amd', '--disable-gpu-intel', '--disable-msr-tweaks',
+    '--log-file', logFile];
+}
+
 /** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
 function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token }) {
   const pool = POOLS[coinFor(address)];
@@ -73,7 +92,7 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
   };
 }
 
-function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEvent = () => {} }) {
+function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = null, workDir, onEvent = () => {} }) {
   let child = null;
   let want = false;      // user asked for mining to run
   let opts = null;
@@ -83,6 +102,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
   let startedAt = null;
   let restarts = [];
   let pollTimer = null;
+  let launchedAt = 0;
   const log = [];
   const pidFile = path.join(workDir, 'xmrig.pid');
 
@@ -93,13 +113,14 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     try {
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
       const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-      if (/xmrig\.exe/i.test(out)) process.kill(pid);
+      if (/xmrig\.exe|SRBMiner-MULTI\.exe/i.test(out)) process.kill(pid);
     } catch { /* nothing to clean up */ }
     fs.rmSync(pidFile, { force: true });
   }
 
   async function poll() {
     if (!api) return;
+    if (opts.srb) return pollSrbLog();
     try {
       // node:http with no keep-alive: fetch() reused sockets XMRig had closed, and stats froze.
       const j = await new Promise((resolve, reject) => {
@@ -128,6 +149,30 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     } catch { /* XMRig still starting up */ }
   }
 
+  const UNIT = { '': 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
+  /** SRBMiner's log file (not its console) has "Total: 47.64 kH/s [P:222.3W ... A:25 R:0 HW:0]" every 30 s. */
+  function pollSrbLog() {
+    let tail;
+    try {
+      const fd = fs.openSync(srbLog(), 'r');
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(16384, size));
+      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      fs.closeSync(fd);
+      tail = buf.toString('utf8');
+    } catch { return; } // not written yet
+    const totals = [...tail.matchAll(/Total: ([\d.]+) ([kKMGT]?)H\/s \[[^\]]*?A:(\d+) R:(\d+)/g)];
+    const last = totals.at(-1);
+    if (!last) return;
+    const hs = Number(last[1]) * UNIT[last[2]];
+    const recent = totals.slice(-2).map(m => Number(m[1]) * UNIT[m[2]]); // two readings ~ 1 min average
+    const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+    stats = { hashrate: [hs, avg, avg], highest: null, sharesGood: Number(last[3]), sharesTotal: Number(last[3]) + Number(last[4]),
+      avgTime: null, pool: null, ping: null, algo: opts.algo, hugePages: null, threads: null,
+      uptime: Math.round((Date.now() - launchedAt) / 1000), at: new Date().toISOString() };
+  }
+  const srbLog = () => path.join(workDir, 'srbminer.log');
+
   function launch() {
     api = { port: 40000 + crypto.randomInt(20000), token: crypto.randomBytes(24).toString('hex') };
     const cfgPath = path.join(workDir, 'xmrig-config.json');
@@ -135,13 +180,25 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     fs.writeFileSync(cfgPath, JSON.stringify(buildConfig({ ...opts, ...api, device, cudaLoader }), null, 2));
     error = null;
     stats = null;
+    launchedAt = Date.now();
+    if (opts.srb) return launchSrb();
     // The CUDA plugin's own DLLs (nvrtc) sit next to it; Windows only finds them through PATH.
     const env = cudaLoader ? { ...process.env, PATH: `${path.dirname(cudaLoader)};${process.env.PATH}` } : process.env;
     child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true, env });
+    const route = routeFor(opts.coin, device, opts.algo, opts.port);
+    attach(`XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.url}`);
+  }
+
+  function launchSrb() {
+    child = spawn(srbExePath, buildSrbArgs({ ...opts, logFile: srbLog() }), { cwd: path.dirname(srbExePath), windowsHide: true });
+    const route = routeFor(opts.coin, device, opts.algo, opts.port);
+    attach(`SRBMiner-MULTI (pid ${child.pid}) on NVIDIA GPU (${opts.algo}) → ${route.name} ${route.url}`);
+  }
+
+  function attach(what) {
     fs.writeFileSync(pidFile, String(child.pid));
     startedAt = startedAt ?? new Date().toISOString();
-    const route = POOLS[opts.coin][device];
-    addLog(`[BEAM] Started XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.url}`);
+    addLog(`[BEAM] Started ${what}`);
     let buf = '';
     const onData = d => {
       buf += d.toString();
@@ -153,13 +210,13 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
         // Pool errors (e.g. a rejected payout address) look like: net  host:port error: "message", code: -1
         const poolErr = l.match(/\bnet\s+\S+ (?:DNS )?error: "(.+?)"/);
         if (poolErr) error = `Pool said: ${poolErr[1]}`;
-        else if (/\baccepted \(/.test(l)) error = null;
+        else if (/\baccepted\b/i.test(l)) error = null;
       }
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     child.on('exit', code => {
-      addLog(`[BEAM] XMRig exited (code ${code})`);
+      addLog(`[BEAM] Miner exited (code ${code})`);
       child = null;
       api = null;
       fs.rmSync(pidFile, { force: true });
@@ -169,7 +226,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
       restarts = restarts.filter(t => now - t < 10 * 60 * 1000);
       if (restarts.length >= 5) {
         want = false;
-        error = error ?? `XMRig crashed ${restarts.length} times in 10 minutes, so mining was stopped. Check the log below.`;
+        error = error ?? `The miner crashed ${restarts.length} times in 10 minutes, so mining was stopped. Check the log below.`;
         onEvent('stopped');
         return;
       }
@@ -180,13 +237,14 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     });
   }
 
-  function start({ address, worker, threads }) {
+  function start({ address, worker, threads, algo = null, port = null, srb = false }) {
     const coin = coinFor(address);
     if (!coin) throw new Error('That is not a Monero (XMR) or Bitcoin (BTC) receiving address. Paste the address exactly, with no spaces.');
     if (device === 'cpu' && (!Number.isInteger(threads) || threads < 1)) throw new Error('Thread count must be at least 1.');
     if (child) return;
     killStray();
-    opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads };
+    if (srb && !srbExePath) throw new Error('Install the GPU engines first (Download button above).');
+    opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads, algo, port, srb };
     want = true;
     restarts = [];
     startedAt = null;
@@ -200,7 +258,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
     if (reason) { error = reason; addLog(`[BEAM] ${reason}`); }
     clearInterval(pollTimer);
     pollTimer = null;
-    if (child) { addLog('[BEAM] Stopping XMRig'); child.kill(); }
+    if (child) { addLog('[BEAM] Stopping the miner'); child.kill(); }
     startedAt = null;
     stats = null;
     onEvent('stopped');
@@ -208,13 +266,14 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, workDir, onEv
 
   return {
     start, stop, killStray,
-    status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, threads: opts?.threads ?? null, pool: opts ? poolInfo(opts.coin, device) : null, log: log.slice(-80) }),
+    status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, threads: opts?.threads ?? null, algo: opts?.algo ?? null, engine: opts?.srb ? 'SRBMiner-MULTI' : 'XMRig',
+      pool: opts ? poolInfo(opts.coin, device, opts.algo, opts.port) : null, log: log.slice(-80) }),
   };
 }
 
-function poolInfo(coin, device = 'cpu') {
-  const { name, url, label, fee, payout, dashboard, source } = POOLS[coin][device];
+function poolInfo(coin, device = 'cpu', algo = null, port = null) {
+  const { name, url, label, fee, payout, dashboard, source } = routeFor(coin, device, algo, port);
   return { coin, name, url, algorithm: label, fee, payout, dashboard, source };
 }
 
-module.exports = { createMiner, buildConfig, coinFor, poolInfo, POOLS };
+module.exports = { createMiner, buildConfig, buildSrbArgs, routeFor, coinFor, poolInfo, POOLS };

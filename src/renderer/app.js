@@ -231,12 +231,14 @@ async function renderEngine() {
     ['Status', { ready: 'Installed and verified', 'not-installed': 'Not installed', blocked: 'Blocked by antivirus', removed: 'Removed by antivirus', tampered: 'Changed since install' }[e.state] ?? e.state],
     ['Folder', e.dir]]);
   if (e.cuda) $('#engine-kv').append(el('dt', { text: 'GPU engine' }), el('dd', { text: `${e.cuda.name} ${e.cuda.version}: ${e.cuda.state === 'ready' ? 'installed and verified' : e.cuda.state}` }));
+  if (e.srb) $('#engine-kv').append(el('dt', { text: 'GPU auto-switch engine' }), el('dd', { text: `${e.srb.name} ${e.srb.version} (closed source, ${e.srb.fee}): ${e.srb.state === 'ready' ? 'installed and verified' : e.srb.state}` }));
   $('#use-gpu-row').hidden = !e.cuda;
   const ready = e.state === 'ready' && (!e.cuda || e.cuda.state === 'ready');
-  $('#engine-msg').textContent = e.message ?? e.cuda?.message ?? '';
-  $('#engine-install').hidden = ready;
+  $('#engine-msg').textContent = e.message ?? e.cuda?.message ?? e.srb?.message ?? '';
+  // SRBMiner is optional: without it the GPU still mines KawPow, so it never blocks Start.
+  $('#engine-install').hidden = ready && (!e.srb || e.srb.state === 'ready');
   window.beam.hugePagesStatus().then(h => { $('#hp-row').hidden = h === 'active'; });
-  $('#engine-allow').hidden = ![e.state, e.cuda?.state].some(x => ['blocked', 'removed'].includes(x));
+  $('#engine-allow').hidden = ![e.state, e.cuda?.state, e.srb?.state].some(x => ['blocked', 'removed'].includes(x));
   $('#mine-start').disabled = !ready;
   return e;
 }
@@ -247,7 +249,21 @@ function renderLog(pre, lines) {
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
-function renderMining({ cpu, gpu }) {
+function renderPlan(plan) {
+  $('#gpu-plan').hidden = !plan;
+  if (!plan) return;
+  $('#gpu-plan-why').textContent = plan.why;
+  const t = $('#gpu-plan-table');
+  t.replaceChildren(...plan.ranking.map(r => el('tr', {}, ...[
+    el('td', { text: r.algo + (r.algo === plan.algo ? ' (mining)' : '') }),
+    el('td', { text: fmtHr(r.hashrate) }),
+    el('td', { text: `${(r.btcPerDay * 1e8).toFixed(0)} sats/day` }),
+    el('td', { text: r.usable ? r.engine : 'skipped: too few miners to trust' }),
+  ])));
+}
+
+function renderMining({ cpu, gpu, plan }) {
+  renderPlan(plan);
   const on = cpu.running || gpu.running;
   const parts = [cpu, gpu].filter(m => m.running).map(m => fmtHr(m.stats?.hashrate?.[0]));
   $('#mining-pill-text').textContent = on ? `Mining · ${parts.join(' + ')}` : 'Not mining';

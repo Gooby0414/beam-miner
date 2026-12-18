@@ -35,19 +35,21 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [ ] Data providers with source + timestamp: CoinGecko (prices), network stats from pool/explorer APIs
 - [ ] Net calculator: hashrate × share of network × reward × price − power cost − pool/conversion fees
 - [ ] Stale-data handling (refuse to switch on old data)
-- [ ] Auto-switching with threshold %, minimum run time, payout-threshold awareness
+- [x] GPU auto-switching for BTC on zpool: real 24 h pay x this card's measured hashrate, 10% switch margin, 15 min recheck, measures unknown algorithms first (v0.2.15)
+- [ ] Same for the CPU (RandomX on unMineable vs zpool CPU algorithms), payout-threshold awareness
 - [ ] History in local SQLite or JSON-lines
 
 ### BEAM Intelligence (Gemini), part of Phase 3
 - [ ] User key only; model chosen from free-tier Flash/Flash-Lite at build time, user-selectable
 - [ ] Function calling restricted to read-only app data + "propose setting change" (validated, needs a click)
 - [ ] Consent toggle for sharing mining data (exists in Settings already)
+- [ ] Coin advisor: reads the auto-switch table (hashrates, pay, fees, payout routes) and explains or proposes the best coin for the user's payout address; never switches without the rules above or a click
 - [ ] Usage meter, response cache, 429 backoff, offline fallback
 
 ## Phase 4: Wallets and payouts
 - [ ] Address book: coin + network + address, format and checksum validation (XMR base58, BTC bech32/base58check)
 - [ ] Robinhood BTC deposit address as a BTC destination (Bitcoin network only), no Robinhood login ever
-- [ ] Pool balance and payout readers (public pool APIs)
+- [x] Pool balance and payout readers (public pool APIs), Earnings card (v0.2.14)
 - [ ] Optional pool-side conversion (e.g. pools that pay XMR-mined rewards in BTC), with every fee shown
 - [ ] Clear states: estimated → pending → confirmed → paid → received
 
