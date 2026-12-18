@@ -241,6 +241,16 @@
           <div class="card stat"><div class="sub">Pool</div><div class="value small-value" id="m-pool">—</div><div class="sub" id="m-pool-sub"></div></div>
         </div>
         <p class="muted small" id="m-payout"></p>
+        <div class="card" id="earn-card">
+          <div class="row-between"><h3>Your earnings</h3><button class="btn" id="earn-refresh">Refresh</button></div>
+          <div class="grid g4">
+            <div class="stat"><div class="sub">Lifetime earned</div><div class="value" id="earn-life">—</div><div class="sub" id="earn-life-usd"></div></div>
+            <div class="stat"><div class="sub">Waiting to be paid</div><div class="value" id="earn-pending">—</div><div class="sub" id="earn-pending-usd"></div></div>
+            <div class="stat"><div class="sub">Already paid to you</div><div class="value" id="earn-paid">—</div><div class="sub" id="earn-paid-usd"></div></div>
+            <div class="stat"><div class="sub">Next payout</div><div class="value small-value" id="earn-next">—</div><div class="sub" id="earn-next-sub"></div></div>
+          </div>
+          <p class="muted small" id="earn-detail">Earnings are held by the pools under your receiving address, so updates, reinstalls and a future BEAM account can't lose them. Checked every 10 minutes while the app is open.</p>
+        </div>
         <div class="grid g2">
           <div class="card"><h3>CPU output</h3><pre class="log" id="m-log-cpu">Nothing yet.</pre></div>
           <div class="card"><h3>GPU output</h3><pre class="log" id="m-log-gpu">Nothing yet.</pre></div>

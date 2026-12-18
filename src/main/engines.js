@@ -108,16 +108,20 @@ const WHOAMI = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'w
 // RandomX runs ~50-60% faster with large pages. Windows only allows them for accounts that hold
 // SeLockMemoryPrivilege, which needs an admin to grant it once and a sign-out/in to take effect.
 
-/** 'active' (in this session's token), or 'missing'. */
-function hugePagesStatus() {
+/** 'active' (in this session's token), 'signout' (granted, takes effect after signing out and in), or 'missing'. */
+function hugePagesStatus(markerFile) {
   try {
     const out = require('node:child_process').execFileSync(WHOAMI, ['/priv'], { encoding: 'utf8', windowsHide: true });
-    return /SeLockMemoryPrivilege/.test(out) ? 'active' : 'missing';
-  } catch { return 'missing'; }
+    if (/SeLockMemoryPrivilege/.test(out)) return 'active';
+  } catch { /* fall through */ }
+  return fs.existsSync(markerFile) ? 'signout' : 'missing';
 }
 
-/** Opens an elevated PowerShell (Windows shows a UAC prompt) that grants "Lock pages in memory" to this Windows account only. */
-function requestHugePages() {
+/**
+ * Grants "Lock pages in memory" to this Windows account only, through an admin prompt the user approves.
+ * Resolves 'granted', 'cancelled' (prompt declined) or 'failed'. Writes markerFile on success.
+ */
+function requestHugePages(markerFile) {
   const csv = require('node:child_process').execFileSync(WHOAMI, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
   const sid = csv.trim().split(',').pop().replace(/"/g, '');
   if (!/^S-1-[\d-]+$/.test(sid)) throw new Error('Could not read your Windows account ID.');
@@ -130,10 +134,21 @@ function requestHugePages() {
     "else { $c = $c -replace '^\\[Privilege Rights\\]$', (\"[Privilege Rights]`r`nSeLockMemoryPrivilege = *\" + $sid) }",
     'Set-Content $f $c -Encoding Unicode',
     'secedit /configure /db $db /cfg $f /areas USER_RIGHTS | Out-Null',
+    '$ok = $LASTEXITCODE -eq 0',
     'Remove-Item $f, $db -ErrorAction SilentlyContinue',
+    'if ($ok) { exit 0 } else { exit 3 }',
   ].join('\n');
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+  // -Wait -PassThru so the app learns whether the prompt was approved; a declined prompt throws in Start-Process.
+  const outer = `try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'; exit $p.ExitCode } catch { exit 2 }`;
+  return new Promise(resolve => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-Command', outer], { windowsHide: true, stdio: 'ignore' });
+    child.on('error', () => resolve('failed'));
+    child.on('exit', code => {
+      if (code === 0) { fs.writeFileSync(markerFile, new Date().toISOString()); resolve('granted'); }
+      else resolve(code === 2 ? 'cancelled' : 'failed');
+    });
+  });
 }
 
 module.exports = { createEngines, XMRIG, XMRIG_CUDA, sha256File, hugePagesStatus, requestHugePages };

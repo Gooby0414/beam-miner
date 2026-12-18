@@ -278,7 +278,30 @@ function renderMining({ cpu, gpu }) {
   $('#m-payout').textContent = on && pool ? `${pool.name}: ${pool.payout} Check your balance at ${pool.dashboard}` : '';
 }
 
+const coinAmt = (v, coin) => v == null ? '—' : `${Number(v).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0'} ${coin}`;
+const usdAmt = (v, usd) => usd && v != null ? `≈ $${(v * usd).toFixed(2)}` : '';
+function renderEarnings(e) {
+  if (!e) return;
+  const c = e.coin;
+  $('#earn-life').textContent = coinAmt(e.lifetime, c); $('#earn-life-usd').textContent = usdAmt(e.lifetime, e.usd);
+  $('#earn-pending').textContent = coinAmt(e.pending, c); $('#earn-pending-usd').textContent = usdAmt(e.pending, e.usd);
+  $('#earn-paid').textContent = coinAmt(e.paid, c); $('#earn-paid-usd').textContent = usdAmt(e.paid, e.usd);
+  const next = e.sources.filter(s => s.threshold).sort((a, b) => (b.pending / b.threshold) - (a.pending / a.threshold))[0];
+  $('#earn-next').textContent = next ? `${Math.min(100, (100 * next.pending / next.threshold)).toFixed(1)}%` : '—';
+  $('#earn-next-sub').textContent = next ? `${next.name} pays at ${next.threshold} ${c}` : '';
+  $('#earn-detail').textContent = e.sources.map(s => `${s.name}: ${coinAmt(s.pending, c)} waiting, ${coinAmt(s.paid, c)} paid${s.error ? ` (last check failed: ${s.error})` : ''}`).join(' · ')
+    + ` · Updated ${new Date(e.updated).toLocaleTimeString()}. Held by the pools under your address, so updates and a future BEAM account can't lose it.`;
+}
+async function refreshEarnings() {
+  try { renderEarnings(await window.beam.refreshEarnings()); }
+  catch (err) { $('#earn-detail').textContent = ipcMsg(err); }
+}
+
 function wireMining() {
+  window.beam.cachedEarnings().then(renderEarnings);
+  refreshEarnings();
+  setInterval(refreshEarnings, 10 * 60 * 1000);
+  $('#earn-refresh').addEventListener('click', refreshEarnings);
   const form = $('#mine-form');
   if (CONFIG.mining?.address) form.address.value = CONFIG.mining.address;
   if (CONFIG.mining?.worker) form.worker.value = CONFIG.mining.worker;
@@ -295,9 +318,14 @@ function wireMining() {
     else if (e.state === 'ready') $('#engine-msg').textContent = 'Verified against XMRig\'s published SHA-256. Ready.';
   });
   $('#hp-enable').addEventListener('click', async () => {
-    await window.beam.enableHugePages();
     $('#hp-enable').disabled = true;
-    $('#engine-msg').textContent = 'Approve the Windows admin prompt. Then sign out of Windows and back in (or restart), and huge pages will be on.';
+    $('#engine-msg').textContent = 'Windows is asking for admin approval. If you don\'t see it, click the flashing shield icon on your taskbar.';
+    const r = await window.beam.enableHugePages();
+    $('#hp-enable').disabled = r === 'granted';
+    $('#engine-msg').textContent = {
+      granted: 'Done. Sign out of Windows and back in (or restart the PC), then start mining: huge pages will be on.',
+      cancelled: 'The Windows admin prompt was closed or declined. Click the button again and choose Yes.',
+    }[r] || 'Windows could not apply the setting. Try again, or set "Lock pages in memory" for your account in Local Security Policy.';
   });
   $('#engine-allow').addEventListener('click', async () => {
     const folder = await window.beam.allowEngineInDefender();

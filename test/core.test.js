@@ -213,3 +213,23 @@ test('miner: GPU config mines KawPow through the CUDA plugin, CPU off; BTC GPU g
   assert.equal(c.pools[0].algo, 'kawpow');
   assert.equal(buildConfig({ device: 'gpu', address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', cudaLoader: 'x', port: 1, token: 't' }).pools[0].url, 'kawpow.na.mine.zpool.ca:1325');
 });
+
+test('earnings ledger: lifetime never drops after a payout clears the pending balance', async () => {
+  const net = require('../src/main/net');
+  const { createEarnings } = require('../src/main/earnings');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-earn-'));
+  const real = net.request;
+  let pending = 0.0005, paid = 0;
+  net.request = async url => ({ ok: true, json: async () => url.includes('coingecko') ? { bitcoin: { usd: 50000 } }
+    : url.includes('zpool') ? { unpaid: 0, unsold: 0, paidtotal: 0 }
+    : url.includes('/stats') ? { data: { paid: String(paid), rewarded: { past_24h: '0' } } }
+    : { data: { uuid: 'u', balance: String(pending), payment_threshold: '0.00075' } } });
+  try {
+    const e = createEarnings(dir, () => 'BTC');
+    assert.equal((await e.refresh('addr')).lifetime, 0.0005);
+    pending = 0.0001; paid = 0.0008; // pool paid out
+    const r = await e.refresh('addr');
+    assert.equal(r.paid, 0.0008); assert.equal(r.pending, 0.0001); assert.ok(Math.abs(r.lifetime - 0.0009) < 1e-12);
+    assert.equal(e.cached('addr').usd, 50000);
+  } finally { net.request = real; }
+});

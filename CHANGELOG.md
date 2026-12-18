@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-17
+### Added
+- Earnings card on the Mining page: lifetime earned, waiting to be paid, already paid, and progress to the next payout, in BTC or XMR and USD. Read from the pools' public APIs by receiving address. Totals are saved in `earnings.json` in the app data folder, which updates never touch, and the lifetime total never goes backwards.
+### Fixed
+- "Turn on huge pages" now waits for the Windows admin prompt and reports the result (done, declined or failed). If the prompt is hidden, the app points to the flashing shield on the taskbar.
+
 ## [0.2.13] - 2026-12-17
 ### Changed
 - BTC CPU mining is back on RandomX through unMineable. Measured live, it earns about 2.4 times what GhostRider on zpool did on an i9-14900F. GPU BTC stays on zpool (KawPow).

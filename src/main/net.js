@@ -10,6 +10,10 @@ const ALLOWED_HOSTS = new Set([
   'github.com',                            // release downloads (redirects to the asset hosts below)
   'objects.githubusercontent.com',         // GitHub release asset storage
   'release-assets.githubusercontent.com',  // GitHub release asset storage (newer host)
+  'api.unminable.com',                     // your BTC CPU balance (only your receiving address is sent)
+  'zpool.ca',                              // your BTC GPU balance (only your receiving address is sent)
+  'api.moneroocean.stream',                // your XMR balance (only your receiving address is sent)
+  'api.coingecko.com',                     // BTC/XMR price in USD for the earnings card
 ]);
 
 const log = []; // { at, method, url, purpose, action, status? }

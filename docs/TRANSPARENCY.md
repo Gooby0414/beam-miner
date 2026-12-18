@@ -9,8 +9,9 @@ Verify what BEAM Miner does yourself instead of trusting claims. Each item says 
 | api.github.com, github.com, objects/release-assets.githubusercontent.com | Check for and download signed updates from the official repo | Every 6 h if "Check automatically" is on (default), or when you click Check now | **Implemented**, logged on the Transparency page |
 | *(anything else)* | — | — | **Blocked**: the UI has CSP `connect-src 'none'` and a request blocker; the main process uses an HTTPS host allowlist (`src/main/net.js`) |
 | github.com (xmrig/xmrig releases) | Download mining engines from official releases | When you install an engine | Implemented: SHA-256 pinned in src/main/engines.js |
-| Your chosen mining pool | Submit shares (Stratum) | Only while mining | Implemented: XMRig connects directly to MoneroOcean (XMR) or zpool (BTC); logged in the app |
-| api.coingecko.com + pool/explorer APIs | Prices and network stats | When profitability is enabled | Planned (Phase 3) |
+| Your chosen mining pool | Submit shares (Stratum) | Only while mining | Implemented: XMRig connects directly to MoneroOcean (XMR), or unMineable (BTC, CPU) and zpool (BTC, GPU); logged in the app |
+| api.unminable.com, zpool.ca, api.moneroocean.stream, api.coingecko.com | Your earnings card: balance waiting and already paid for **your receiving address** (the only thing sent), plus the coin's USD price | On the Mining page, every 10 min while the app is open, or Refresh | **Implemented**, logged on the Transparency page; totals saved locally in `earnings.json` |
+| pool/explorer APIs | Network stats for profitability | When profitability is enabled | Planned (Phase 3) |
 | generativelanguage.googleapis.com | Gemini, with **your** key | Only when you use BEAM Intelligence | Planned (Phase 3) |
 
 How to check: open the Transparency page, or watch the process in Resource Monitor → Network, or with Wireshark. Any connection not in this table is a bug and should be reported.

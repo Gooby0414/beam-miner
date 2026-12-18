@@ -16,6 +16,7 @@ const { createStore } = require('./secrets');
 const net = require('./net');
 const { createUpdater } = require('./updater');
 const { createEngines, XMRIG_CUDA, hugePagesStatus, requestHugePages } = require('./engines');
+const { createEarnings } = require('./earnings');
 const { createMiner } = require('./miner');
 const os = require('node:os');
 const crypto = require('node:crypto');
@@ -24,6 +25,7 @@ const VERSION = require('../../package.json').version;
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const dataDir = app.getPath('userData');
+const earnings = createEarnings(dataDir, address => require('./miner').coinFor(address));
 const configFile = path.join(dataDir, 'settings.json');
 let settings;
 let secrets;
@@ -127,8 +129,11 @@ handle('engine:install', async () => {
   if (await hasNvidia() && (await cudaEngine.status()).state !== 'ready') await cudaEngine.install();
 });
 handle('engine:allowDefender', () => engines.requestDefenderExclusion());
-handle('engine:hugePages', () => hugePagesStatus());
-handle('engine:enableHugePages', () => { requestHugePages(); diag('huge pages permission requested'); return true; });
+const hugePagesMarker = () => path.join(dataDir, 'huge-pages-granted');
+handle('engine:hugePages', () => hugePagesStatus(hugePagesMarker()));
+handle('engine:enableHugePages', async () => { const r = await requestHugePages(hugePagesMarker()); diag(`huge pages request: ${r}`); return r; });
+handle('earnings:cached', () => settings.mining.address ? earnings.cached(settings.mining.address) : null);
+handle('earnings:refresh', () => { if (!settings.mining.address) throw new Error('Start mining once so the app knows your receiving address.'); return earnings.refresh(settings.mining.address); });
 const idle = { running: false, want: false, log: [] };
 handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }));
 handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {

@@ -1,7 +1,7 @@
 {
   "name": "beam-miner",
   "productName": "BEAM Miner",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows. No developer fees, no telemetry.",
   "main": "src/main/main.js",
   "author": "BEAM",
