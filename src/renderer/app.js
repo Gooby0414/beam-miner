@@ -249,21 +249,24 @@ function renderLog(pre, lines) {
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
-function renderPlan(plan) {
-  $('#gpu-plan').hidden = !plan;
-  if (!plan) return;
-  $('#gpu-plan-why').textContent = plan.why;
-  const t = $('#gpu-plan-table');
-  t.replaceChildren(...plan.ranking.map(r => el('tr', {}, ...[
-    el('td', { text: r.algo + (r.algo === plan.algo ? ' (mining)' : '') }),
-    el('td', { text: fmtHr(r.hashrate) }),
-    el('td', { text: `${(r.btcPerDay * 1e8).toFixed(0)} sats/day` }),
-    el('td', { text: r.usable ? r.engine : 'skipped: too few miners to trust' }),
-  ])));
+function renderPlan(plans = {}) {
+  $('#gpu-plan').hidden = !plans.cpu && !plans.gpu;
+  for (const d of ['cpu', 'gpu']) {
+    const plan = plans[d];
+    $(`#plan-${d}`).hidden = !plan;
+    if (!plan) continue;
+    $(`#${d}-plan-why`).textContent = plan.why;
+    $(`#${d}-plan-table`).replaceChildren(...plan.ranking.map(r => el('tr', {}, ...[
+      el('td', { text: r.algo + (r.algo === plan.algo ? ' (mining)' : '') }),
+      el('td', { text: fmtHr(r.hashrate) }),
+      el('td', { text: `${(r.btcPerDay * 1e8).toFixed(0)} sats/day` }),
+      el('td', { text: r.usable ? r.engine : 'skipped: too few miners to trust' }),
+    ])));
+  }
 }
 
-function renderMining({ cpu, gpu, plan }) {
-  renderPlan(plan);
+function renderMining({ cpu, gpu, plans }) {
+  renderPlan(plans);
   const on = cpu.running || gpu.running;
   const parts = [cpu, gpu].filter(m => m.running).map(m => fmtHr(m.stats?.hashrate?.[0]));
   $('#mining-pill-text').textContent = on ? `Mining · ${parts.join(' + ')}` : 'Not mining';

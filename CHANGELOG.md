@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: Se
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-17
+### Added
+- CPU auto-switch for BTC payouts: RandomX through unMineable (priced from the Monero network's live difficulty, reward and XMR/BTC price) vs zpool CPU algorithms through SRBMiner-MULTI (yescrypt, minotaurx, yespower variants, rinhash), using your CPU's measured hashrate. Same 10% switch margin and 15-minute rechecks as the GPU.
+### Changed
+- The Mining page's auto-switch card shows the CPU and GPU tables. Earnings sources are named by pool (unMineable for RandomX, zpool for everything else).
+### Fixed
+- SRBMiner's stats API is never turned on: it listens on every network interface. Stats come from its log file instead.
+
 ## [0.2.15] - 2026-12-17
 ### Added
 - GPU auto-switch for BTC payouts: mines whichever zpool algorithm pays the most for your card (real 24 h pay times your GPU's measured hashrate, after pool and engine fees), rechecks every 15 minutes, and switches only for 10%+ more. Algorithms not yet measured on your card are mined for 5 minutes first. The Mining page shows the table and the reason.

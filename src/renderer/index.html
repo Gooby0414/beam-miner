@@ -242,10 +242,12 @@
         </div>
         <p class="muted small" id="m-payout"></p>
         <div class="card" id="gpu-plan" hidden>
-          <h3>GPU auto-switch</h3>
-          <p class="small" id="gpu-plan-why"></p>
-          <table class="plan-table"><thead><tr><th>Algorithm</th><th>Your GPU</th><th>Pays (after fees)</th><th>Engine</th></tr></thead><tbody id="gpu-plan-table"></tbody></table>
-          <p class="muted small">From zpool's real payouts over the last 24 hours times your GPU's measured speed. Rechecked every 15 minutes; it only switches for 10% more.</p>
+          <h3>Auto-switch: what pays the most</h3>
+          <div id="plan-cpu"><p class="small"><strong>CPU:</strong> <span id="cpu-plan-why"></span></p>
+          <table class="plan-table"><thead><tr><th>Algorithm</th><th>Your CPU</th><th>Pays (after fees)</th><th>Engine</th></tr></thead><tbody id="cpu-plan-table"></tbody></table></div>
+          <div id="plan-gpu"><p class="small"><strong>GPU:</strong> <span id="gpu-plan-why"></span></p>
+          <table class="plan-table"><thead><tr><th>Algorithm</th><th>Your GPU</th><th>Pays (after fees)</th><th>Engine</th></tr></thead><tbody id="gpu-plan-table"></tbody></table></div>
+          <p class="muted small">From zpool's real payouts over the last 24 hours (RandomX: the Monero network's current reward) times your PC's measured speed. Rechecked every 15 minutes; it only switches for 10% more.</p>
         </div>
         <div class="card" id="earn-card">
           <div class="row-between"><h3>Your earnings</h3><button class="btn" id="earn-refresh">Refresh</button></div>

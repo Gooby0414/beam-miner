@@ -56,8 +56,9 @@ const coinFor = address => Object.keys(POOLS).find(c => POOLS[c].address.test(ad
 /** The pool route for this coin/device; for BTC on the GPU the optimizer can pick another zpool algorithm. */
 function routeFor(coin, device, algo = null, port = null) {
   const r = POOLS[coin][device];
-  if (!(coin === 'BTC' && device === 'gpu' && algo && port)) return r;
-  return { ...r, url: `${algo}.na.mine.zpool.ca:${port}`, algo, label: algo };
+  if (!(coin === 'BTC' && algo && port)) return r;
+  // zpool for any algorithm the optimizer picks (the BTC GPU route is already zpool; reuse its payout text and fee)
+  return { ...POOLS.BTC.gpu, url: `${algo.toLowerCase()}.na.mine.zpool.ca:${port}`, algo, label: algo };
 }
 
 /**
@@ -65,11 +66,12 @@ function routeFor(coin, device, algo = null, port = null) {
  * No --api-enable: its API listens on every network interface (0.0.0.0) with no way to limit it to this PC,
  * so stats are read from its log file instead.
  */
-function buildSrbArgs({ address, worker, algo, port, logFile }) {
-  const r = routeFor('BTC', 'gpu', algo, port);
-  return ['--algorithm', algo, '--pool', r.url, '--wallet', r.user(address, worker), '--password', r.pass(worker),
-    '--disable-cpu', '--disable-gpu-amd', '--disable-gpu-intel', '--disable-msr-tweaks',
-    '--log-file', logFile];
+function buildSrbArgs({ device = 'gpu', address, worker, algo, engineAlgo = null, port, threads, logFile }) {
+  const r = routeFor('BTC', device, algo, port);
+  const only = device === 'gpu' ? ['--disable-cpu', '--disable-gpu-amd', '--disable-gpu-intel']
+    : ['--disable-gpu', '--cpu-threads', String(threads), '--cpu-threads-priority', '1']; // 1 = lowest, keeps the PC responsive
+  return ['--algorithm', engineAlgo ?? algo, '--pool', r.url, '--wallet', r.user(address, worker), '--password', r.pass(`${worker}-${device}`),
+    ...only, '--disable-msr-tweaks', '--log-file', logFile];
 }
 
 /** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
@@ -190,9 +192,9 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   }
 
   function launchSrb() {
-    child = spawn(srbExePath, buildSrbArgs({ ...opts, logFile: srbLog() }), { cwd: path.dirname(srbExePath), windowsHide: true });
+    child = spawn(srbExePath, buildSrbArgs({ ...opts, device, logFile: srbLog() }), { cwd: path.dirname(srbExePath), windowsHide: true });
     const route = routeFor(opts.coin, device, opts.algo, opts.port);
-    attach(`SRBMiner-MULTI (pid ${child.pid}) on NVIDIA GPU (${opts.algo}) → ${route.name} ${route.url}`);
+    attach(`SRBMiner-MULTI (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${opts.algo}) → ${route.name} ${route.url}`);
   }
 
   function attach(what) {
@@ -237,14 +239,14 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     });
   }
 
-  function start({ address, worker, threads, algo = null, port = null, srb = false }) {
+  function start({ address, worker, threads, algo = null, engineAlgo = null, port = null, srb = false }) {
     const coin = coinFor(address);
     if (!coin) throw new Error('That is not a Monero (XMR) or Bitcoin (BTC) receiving address. Paste the address exactly, with no spaces.');
     if (device === 'cpu' && (!Number.isInteger(threads) || threads < 1)) throw new Error('Thread count must be at least 1.');
     if (child) return;
     killStray();
     if (srb && !srbExePath) throw new Error('Install the GPU engines first (Download button above).');
-    opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads, algo, port, srb };
+    opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads, algo, engineAlgo, port, srb };
     want = true;
     restarts = [];
     startedAt = null;

@@ -36,7 +36,8 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [ ] Net calculator: hashrate × share of network × reward × price − power cost − pool/conversion fees
 - [ ] Stale-data handling (refuse to switch on old data)
 - [x] GPU auto-switching for BTC on zpool: real 24 h pay x this card's measured hashrate, 10% switch margin, 15 min recheck, measures unknown algorithms first (v0.2.15)
-- [ ] Same for the CPU (RandomX on unMineable vs zpool CPU algorithms), payout-threshold awareness
+- [x] Same for the CPU: RandomX on unMineable vs zpool CPU algorithms (v0.2.16)
+- [ ] Payout-threshold awareness (one pool reaching its minimum sooner)
 - [ ] History in local SQLite or JSON-lines
 
 ### BEAM Intelligence (Gemini), part of Phase 3

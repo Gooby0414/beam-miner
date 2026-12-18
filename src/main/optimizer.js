@@ -17,6 +17,32 @@ const GPU_ALGOS = {
   meowpow:    { engine: 'srbminer',   engineAlgo: 'meowpow',    devFee: 0.0085 },
   yescrypt:   { engine: 'srbminer',   engineAlgo: 'yescrypt',   devFee: 0.0085 },
 };
+// Keys are zpool's algorithm names (case-sensitive in its API); engineAlgo is the engine's name for it.
+// CPU: RandomX through unMineable (XMRig, paid in BTC) vs zpool CPU algorithms through SRBMiner.
+const CPU_ALGOS = {
+  randomx:      { engine: 'xmrig',    engineAlgo: 'rx/0',         devFee: 0.01 },
+  yescrypt:     { engine: 'srbminer', engineAlgo: 'yescrypt',     devFee: 0.0085 },
+  minotaurx:    { engine: 'srbminer', engineAlgo: 'minotaurx',    devFee: 0.0085 },
+  yespowerR16:  { engine: 'srbminer', engineAlgo: 'yespowerr16',  devFee: 0.0085 },
+  yespowerADVC: { engine: 'srbminer', engineAlgo: 'yespoweradvc', devFee: 0.0085 },
+  yespowerURX:  { engine: 'srbminer', engineAlgo: 'yespowerurx',  devFee: 0 },
+  rinhash:      { engine: 'srbminer', engineAlgo: 'rinhash',      devFee: 0.01 },
+  yespowerTIDE: { engine: 'srbminer', engineAlgo: 'yespowertide', devFee: 0.0085 },
+};
+
+/**
+ * RandomX pay in zpool's own shape (mBTC/day per MH/s), so it ranks alongside zpool's algorithms.
+ * net: MoneroOcean /network/stats (difficulty, value = block reward in piconero). px: CoinGecko prices.
+ * unMineable keeps 1% (its fee) and converts XMR to BTC.
+ */
+function randomxEntry(net, px) {
+  const nethash = Number(net.difficulty) / 120; // Monero targets one block per 120 s
+  const xmrPerDay = 1e6 / nethash * 720 * Number(net.value) / 1e12;
+  const mbtc = xmrPerDay * Number(px.monero.usd) / Number(px.bitcoin.usd) * 1000;
+  if (!(mbtc > 0)) throw new Error('bad RandomX inputs');
+  return { port: null, mbtc_mh_factor: 1, actual_last24h: mbtc, estimate_current: mbtc, fees: 1, workers: 999999 };
+}
+
 const SWITCH_MARGIN = 1.10; // only switch for 10%+ more, so noise in pool stats doesn't cause constant restarts
 const MIN_WORKERS = 5;      // ignore algorithms almost nobody mines: their 24 h numbers are luck, not pay
 
@@ -49,12 +75,18 @@ function choose(rows, current) {
   return now && ok[0].btcPerDay < now.btcPerDay * SWITCH_MARGIN ? now : ok[0];
 }
 
-function createBenchmarks(dataDir) {
-  const file = path.join(dataDir, 'benchmarks.json');
+function createBenchmarks(dataDir, name = 'benchmarks.json') {
+  const file = path.join(dataDir, name);
   const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
   return {
     all: () => read(),
     /** Keep a smoothed hashrate per algorithm (measured while really mining). */
+    forget(algo) {
+      const b = read();
+      if (!(algo in b)) return;
+      delete b[algo];
+      fs.writeFileSync(file, JSON.stringify(b, null, 2));
+    },
     record(algo, hs) {
       if (!(hs > 0)) return;
       const b = read();
@@ -65,4 +97,4 @@ function createBenchmarks(dataDir) {
   };
 }
 
-module.exports = { rank, choose, createBenchmarks, GPU_ALGOS, SWITCH_MARGIN };
+module.exports = { rank, choose, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS, SWITCH_MARGIN };

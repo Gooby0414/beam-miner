@@ -255,9 +255,31 @@ test('SRBMiner args: zpool route for the chosen algo, BTC payout, GPU-only, no M
   const arg = k => a[a.indexOf(k) + 1];
   assert.equal(arg('--pool'), 'evrprogpow.na.mine.zpool.ca:1330');
   assert.equal(arg('--wallet'), '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa');
-  assert.match(arg('--password'), /^c=BTC,ID=pc$/);
+  assert.match(arg('--password'), /^c=BTC,ID=pc-gpu$/);
   for (const f of ['--disable-cpu', '--disable-msr-tweaks']) assert.ok(a.includes(f), f);
   assert.ok(!a.includes('--api-enable'), 'SRBMiner API listens on all interfaces; must stay off');
   assert.equal(poolInfo('BTC', 'gpu', 'evrprogpow', 1330).url, 'evrprogpow.na.mine.zpool.ca:1330');
   assert.equal(poolInfo('XMR', 'gpu', 'evrprogpow', 1330).url, require('../src/main/miner').POOLS.XMR.gpu.url); // XMR never rerouted
+});
+
+test('CPU auto-switch: RandomX priced from the Monero network, SRBMiner CPU args', () => {
+  const { randomxEntry, rank, CPU_ALGOS } = require('../src/main/optimizer');
+  const { buildSrbArgs } = require('../src/main/miner');
+  // 733.4e9 difficulty, 0.6225 XMR reward, XMR $358.27, BTC $44975 -> ~0.584 mBTC per MH/s per day
+  const e = randomxEntry({ difficulty: 733400598104, value: 622536440000 }, { monero: { usd: 358.27 }, bitcoin: { usd: 44975 } });
+  assert.ok(Math.abs(e.actual_last24h - 0.5842) < 0.001, String(e.actual_last24h));
+  const rows = rank({ randomx: e, yescrypt: { port: 6233, mbtc_mh_factor: 1, actual_last24h: 0.2757, fees: 0.5, workers: 1861 } }, { randomx: 6000, yescrypt: 3000 }, CPU_ALGOS);
+  assert.equal(rows[0].algo, 'randomx');
+  const a = buildSrbArgs({ device: 'cpu', address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', algo: 'minotaurx', port: 7019, threads: 24, logFile: 'x' });
+  assert.equal(a[a.indexOf('--cpu-threads') + 1], '24');
+  assert.ok(a.includes('--disable-gpu') && !a.includes('--disable-cpu') && a.includes('--disable-msr-tweaks'));
+  assert.equal(a[a.indexOf('--password') + 1], 'c=BTC,ID=pc-cpu');
+});
+
+test('zpool names are case-sensitive; SRBMiner gets its own lowercase name and the host is lowercase', () => {
+  const { buildSrbArgs } = require('../src/main/miner');
+  const { CPU_ALGOS } = require('../src/main/optimizer');
+  const a = buildSrbArgs({ device: 'cpu', address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', algo: 'yespowerR16', engineAlgo: CPU_ALGOS.yespowerR16.engineAlgo, port: 6534, threads: 8, logFile: 'x' });
+  assert.equal(a[a.indexOf('--algorithm') + 1], 'yespowerr16');
+  assert.equal(a[a.indexOf('--pool') + 1], 'yespowerr16.na.mine.zpool.ca:6534');
 });

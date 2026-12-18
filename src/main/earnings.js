@@ -22,13 +22,13 @@ async function json(url, purpose) {
 const SOURCES = {
   BTC: [
     async address => {
-      const a = (await json(`https://api.unminable.com/v4/address/${address}?coin=BTC`, 'unMineable balance (CPU earnings)')).data;
-      const s = a?.uuid ? (await json(`https://api.unminable.com/v4/account/${a.uuid}/stats`, 'unMineable totals (CPU earnings)')).data : null;
-      return { name: 'unMineable (CPU)', pending: num(a?.balance), paid: num(s?.paid), last24h: num(s?.rewarded?.past_24h), threshold: num(a?.payment_threshold) || 0.00075, dashboard: 'https://unmineable.com/' };
+      const a = (await json(`https://api.unminable.com/v4/address/${address}?coin=BTC`, 'unMineable balance (RandomX earnings)')).data;
+      const s = a?.uuid ? (await json(`https://api.unminable.com/v4/account/${a.uuid}/stats`, 'unMineable totals (RandomX earnings)')).data : null;
+      return { name: 'unMineable (RandomX)', pending: num(a?.balance), paid: num(s?.paid), last24h: num(s?.rewarded?.past_24h), threshold: num(a?.payment_threshold) || 0.00075, dashboard: 'https://unmineable.com/' };
     },
     async address => {
-      const z = await json(`https://zpool.ca/api/wallet?address=${address}`, 'zpool balance (GPU earnings)');
-      return { name: 'zpool (GPU)', pending: num(z.unpaid) + num(z.unsold), paid: num(z.paidtotal), last24h: null, threshold: 0.00075, dashboard: 'https://zpool.ca/wallet' };
+      const z = await json(`https://zpool.ca/api/wallet?address=${address}`, 'zpool balance');
+      return { name: 'zpool', pending: num(z.unpaid) + num(z.unsold), paid: num(z.paidtotal), last24h: null, threshold: 0.00075, dashboard: 'https://zpool.ca/wallet' };
     },
   ],
   XMR: [
