@@ -214,10 +214,13 @@ async function payTable(device) {
 async function planDevice(device, current) {
   const status = await payTable(device);
   const srbReady = (await srbEngine.status()).state === 'ready';
-  const algos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady)));
+  // Measured 2026-12-18: XMRig RandomX on the CPU halves the GPU's yescrypt (SRBMiner needs CPU time to feed the GPU),
+  // costing far more than RandomX gains over CPU yescrypt. So RandomX is only an option when the GPU isn't mining.
+  const gpuBusy = device === 'cpu' && settings.mining.useGpu && srbReady;
+  const algos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady) && !(gpuBusy && a === 'randomx')));
   const bench = benchmarks[device].all();
   const ranking = rank(status, bench, algos);
-  const fallback = device === 'gpu' ? 'kawpow' : 'randomx';
+  const fallback = device === 'gpu' ? 'kawpow' : gpuBusy ? 'yescrypt' : 'randomx';
   const toMeasure = Object.keys(algos).find(a => !bench[a] && Number(status[a].workers) >= 5);
   const pick = (algo, why, calibrating = false) => ({ algo, port: status[algo]?.port ?? null, srb: ALGOS[device][algo].engine === 'srbminer', why, ranking, calibrating });
   if (toMeasure) return pick(toMeasure, `Measuring your ${device.toUpperCase()} on ${toMeasure} for about 5 minutes, so it can be compared with the others.`, true);

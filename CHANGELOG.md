@@ -2,6 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.2.19
+- When the GPU is mining too, the CPU no longer mines RandomX: XMRig on all CPU threads halved the GPU's yescrypt speed (56 to about 28 kH/s), which cost far more than RandomX earned. The CPU stays on SRBMiner algorithms instead.
+
 ## 0.2.18
 - Lifetime earned never goes down: it counts confirmed coins only. zpool's not-yet-exchanged estimate is shown next to it as "being confirmed".
 
