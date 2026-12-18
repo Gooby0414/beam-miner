@@ -214,7 +214,7 @@ test('miner: GPU config mines KawPow through the CUDA plugin, CPU off; BTC GPU g
   assert.equal(buildConfig({ device: 'gpu', address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', cudaLoader: 'x', port: 1, token: 't' }).pools[0].url, 'kawpow.na.mine.zpool.ca:1325');
 });
 
-test('earnings ledger: lifetime never drops after a payout clears the pending balance', async () => {
+test('earnings ledger: lifetime = waiting + paid, so a payout moving pending to paid keeps it', async () => {
   const net = require('../src/main/net');
   const { createEarnings } = require('../src/main/earnings');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-earn-'));

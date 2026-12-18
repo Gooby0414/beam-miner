@@ -4,7 +4,7 @@
 // Earnings live at the pools, tied to the receiving address, so no app update, reinstall or
 // future BEAM account can lose them. This module asks each pool's public API what that address
 // has waiting and has been paid, and keeps a local ledger (earnings.json in the app data folder,
-// which updates never touch) so the lifetime total never goes backwards between checks.
+// which updates never touch) so the last good numbers survive a pool being down.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,7 +28,8 @@ const SOURCES = {
     },
     async address => {
       const z = await json(`https://zpool.ca/api/wallet?address=${address}`, 'zpool balance');
-      return { name: 'zpool', pending: num(z.unpaid) + num(z.unsold), paid: num(z.paidtotal), last24h: null, threshold: 0.00075, dashboard: 'https://zpool.ca/wallet' };
+      // unsold = coins mined but not yet exchanged to BTC: zpool's estimate, which can go down when they're sold.
+      return { name: 'zpool', pending: num(z.unpaid) + num(z.unsold), unconfirmed: num(z.unsold), paid: num(z.paidtotal), last24h: null, threshold: 0.00075, dashboard: 'https://zpool.ca/wallet' };
     },
   ],
   XMR: [
@@ -63,7 +64,7 @@ function createEarnings(dataDir, coinFor) {
     const pending = sources.reduce((t, s) => t + num(s.pending), 0);
     const paid = sources.reduce((t, s) => t + num(s.paid), 0);
     const entry = { ...prev, coin, updated: new Date().toISOString(), sources, pending, paid,
-      lifetime: Math.max(num(prev.lifetime), pending + paid), usd: usd || prev.usd || null };
+      lifetime: pending + paid, usd: usd || prev.usd || null };
     ledger[address] = entry;
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(ledger, null, 2));

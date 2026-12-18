@@ -7,7 +7,7 @@
 //   (visible on the Transparency page). Phase 1 makes no network connections at all.
 // - No remote access, no telemetry, no auto-start unless the user turns it on.
 
-const { app, BrowserWindow, ipcMain, safeStorage, session, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, session, shell, powerSaveBlocker, Tray, Menu, nativeImage } = require('electron');
 const path = require('node:path');
 const hardware = require('./hardware');
 const caps = require('./capabilities');
@@ -91,6 +91,13 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.once('ready-to-show', () => win.show());
+  // Closing the window while mining keeps mining in the tray (visible icon, Stop in its menu) instead of silently stopping.
+  win.on('close', e => {
+    if (quitting || !isMining()) return;
+    e.preventDefault();
+    win.hide();
+    showTray(true);
+  });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   return win;
 }
@@ -142,7 +149,12 @@ handle('earnings:cached', () => settings.mining.address ? earnings.cached(settin
 handle('earnings:refresh', () => { if (!settings.mining.address) throw new Error('Start mining once so the app knows your receiving address.'); return earnings.refresh(settings.mining.address); });
 const idle = { running: false, want: false, log: [] };
 handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plans: plans() }));
-handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {
+handle('miner:start', async args => {
+  const r = await startMining(args);
+  saveRunning(true);
+  return r;
+});
+async function startMining({ address, worker, useCpu, useGpu }) {
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
   const eng = await engines.status();
   if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
@@ -163,8 +175,8 @@ handle('miner:start', async ({ address, worker, useCpu, useGpu }) => {
   if (useGpu && !miners.gpu?.status().want) { if (btc) await startAuto('gpu', ctx); else run('gpu', { cudaLoader: cuda.exePath }); }
   if (useCpu && !miners.cpu?.status().want) { if (btc) await startAuto('cpu', ctx); else run('cpu', {}); }
   return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plans: plans() };
-});
-handle('miner:stop', () => { stopAll(); return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }; });
+}
+handle('miner:stop', () => { stopAll(); saveRunning(false); return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }; });
 
 function recordStratum(device) {
   const s = miners[device].status();
@@ -294,6 +306,12 @@ app.whenReady().then(() => {
   engines = createEngines(runtimeDir());
   cudaEngine = createEngines(runtimeDir(), XMRIG_CUDA);
   srbEngine = createEngines(runtimeDir(), SRBMINER);
+  if (settings.mining.running && settings.mining.address) {
+    const m = settings.mining;
+    setTimeout(() => startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu })
+      .then(() => diag('resumed mining (it was running when the app last closed)'))
+      .catch(err => diag(`resume failed: ${err.message}`)), 3000);
+  }
   setInterval(() => { autoTick('cpu'); autoTick('gpu'); }, 60 * 1000);
   // RandomX is ~50% faster once huge pages work, so a speed measured without them is stale: measure it again.
   try {
@@ -338,6 +356,28 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => { quitting = true; });
+
+let quitting = false;
+let tray = null;
+const isMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
+function saveRunning(on) {
+  try { settings = config.applyPatch(settings, { 'mining.running': on }); config.save(configFile, settings); } catch (err) { diag(`save running failed: ${err.message}`); }
+}
+function openWindow() { const w = BrowserWindow.getAllWindows()[0]; if (w) { w.show(); w.focus(); } }
+function showTray(announce) {
+  if (!tray) {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png')));
+    tray.setToolTip('BEAM Miner: mining');
+    tray.on('click', openWindow);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open BEAM Miner', click: openWindow },
+      { label: 'Stop mining and quit', click: () => { stopAll(); saveRunning(false); app.quit(); } },
+    ]));
+  }
+  if (announce) tray.displayBalloon?.({ title: 'BEAM Miner is still mining', content: 'It keeps mining here in the tray. Right-click this icon to stop.' });
+}
+
 app.on('will-quit', () => { stopAll(); if (updater?.installOnQuit()) diag('installing update on close'); diag('quit'); });
 app.on('render-process-gone', (_e, _w, d) => diag(`window process gone: ${d.reason} (${d.exitCode})`));
 app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') diag(`${d.type} process gone: ${d.reason} (${d.exitCode})`); });

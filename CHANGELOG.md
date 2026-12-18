@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.2.17
+- Closing the window while mining keeps mining in the system tray (gold ring icon, "still mining" notice). Right-click the icon to stop.
+- Mining resumes by itself when the app reopens after an update (or any close while mining).
+- The huge pages row shows its state: off, allowed (sign out to finish), or on.
+- Lifetime earnings = waiting + paid. It no longer keeps the highest zpool estimate seen; the detail line shows how much of zpool's balance is still an estimate.
+
 ## [Unreleased]
 
 ## [0.2.16] - 2026-12-17

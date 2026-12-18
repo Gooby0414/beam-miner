@@ -237,7 +237,7 @@ async function renderEngine() {
   $('#engine-msg').textContent = e.message ?? e.cuda?.message ?? e.srb?.message ?? '';
   // SRBMiner is optional: without it the GPU still mines KawPow, so it never blocks Start.
   $('#engine-install').hidden = ready && (!e.srb || e.srb.state === 'ready');
-  window.beam.hugePagesStatus().then(h => { $('#hp-row').hidden = h === 'active'; });
+  window.beam.hugePagesStatus().then(renderHugePages);
   $('#engine-allow').hidden = ![e.state, e.cuda?.state, e.srb?.state].some(x => ['blocked', 'removed'].includes(x));
   $('#mine-start').disabled = !ready;
   return e;
@@ -299,6 +299,15 @@ function renderMining({ cpu, gpu, plans }) {
 
 const coinAmt = (v, coin) => v == null ? '—' : `${Number(v).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0'} ${coin}`;
 const usdAmt = (v, usd) => usd && v != null ? `≈ $${(v * usd).toFixed(2)}` : '';
+function renderHugePages(h) {
+  $('#hp-row').hidden = false;
+  $('#hp-enable').hidden = h !== 'missing';
+  $('#hp-text').innerHTML = {
+    active: '<strong>Huge pages: on ✓</strong> <span class="muted">RandomX runs about 50% faster now. The auto-switch re-measures it and switches if it beats the current pick.</span>',
+    signout: '<strong>Huge pages: allowed, one step left.</strong> <span class="muted">Sign out of Windows and back in (or restart the PC). They switch on after that.</span>',
+    missing: '<strong>Huge pages: off.</strong> <span class="muted">They make RandomX CPU mining about 50% faster. Windows needs to allow it once: approve the admin prompt, then sign out of Windows and back in.</span>',
+  }[h] || '';
+}
 function renderEarnings(e) {
   if (!e) return;
   const c = e.coin;
@@ -308,7 +317,7 @@ function renderEarnings(e) {
   const next = e.sources.filter(s => s.threshold).sort((a, b) => (b.pending / b.threshold) - (a.pending / a.threshold))[0];
   $('#earn-next').textContent = next ? `${Math.min(100, (100 * next.pending / next.threshold)).toFixed(1)}%` : '—';
   $('#earn-next-sub').textContent = next ? `${next.name} pays at ${next.threshold} ${c}` : '';
-  $('#earn-detail').textContent = e.sources.map(s => `${s.name}: ${coinAmt(s.pending, c)} waiting, ${coinAmt(s.paid, c)} paid${s.error ? ` (last check failed: ${s.error})` : ''}`).join(' · ')
+  $('#earn-detail').textContent = e.sources.map(s => `${s.name}: ${coinAmt(s.pending, c)} waiting${s.unconfirmed ? ` (${coinAmt(s.unconfirmed, c)} of it not yet exchanged to BTC, an estimate that can shift)` : ''}, ${coinAmt(s.paid, c)} paid${s.error ? ` (last check failed: ${s.error})` : ''}`).join(' · ')
     + ` · Updated ${new Date(e.updated).toLocaleTimeString()}. Held by the pools under your address, so updates and a future BEAM account can't lose it.`;
 }
 async function refreshEarnings() {
@@ -341,6 +350,7 @@ function wireMining() {
     $('#engine-msg').textContent = 'Windows is asking for admin approval. If you don\'t see it, click the flashing shield icon on your taskbar.';
     const r = await window.beam.enableHugePages();
     $('#hp-enable').disabled = r === 'granted';
+    renderHugePages(await window.beam.hugePagesStatus());
     $('#engine-msg').textContent = {
       granted: 'Done. Sign out of Windows and back in (or restart the PC), then start mining: huge pages will be on.',
       cancelled: 'The Windows admin prompt was closed or declined. Click the button again and choose Yes.',
