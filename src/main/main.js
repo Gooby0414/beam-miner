@@ -183,11 +183,11 @@ function checkProposal({ setting, value, reason }) {
     'autoswitch.exclude': v ? `Auto-switch skips: ${v.split(',').join(', ')}` : 'Let the auto-switch use every algorithm again' }[setting];
   return { id, label, reason, when: setting === 'autoswitch.exclude' ? 'Takes effect within a minute.' : 'Takes effect next time you press Start.' };
 }
-handle('ai:status', () => ({ hasKey: secrets.has('gemini'), consent: settings.privacy.aiShareMiningData, usage: advisor.usage(), model: advisor.model() }));
+handle('ai:status', () => ({ hasKey: secrets.has('gemini'), consent: settings.privacy.aiShareMiningData, ...advisor.status() }));
 handle('ai:ask', async ({ question, history }) => {
   const snapshot = settings.privacy.aiShareMiningData ? await aiSnapshot() : null;
   const r = await advisor.ask(question, history, snapshot);
-  return { ...r, proposals: r.proposals.map(checkProposal), usage: advisor.usage() };
+  return { ...r, proposals: r.proposals.map(checkProposal) };
 });
 handle('ai:apply', id => {
   const p = proposals.get(id);
@@ -213,7 +213,7 @@ async function startMining({ address, worker, useCpu, useGpu }) {
   if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
   const cuda = useGpu ? await cudaEngine.status() : null;
   if (useGpu && cuda.state !== 'ready') throw new Error(cuda.message ?? 'Install the GPU engine first (Download button above).');
-  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null, 'mining.useCpu': Boolean(useCpu), 'mining.useGpu': Boolean(useGpu) });
+  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null, 'mining.useCpu': Boolean(useCpu), 'mining.useGpu': Boolean(useGpu), 'mining.consented': true });
   config.save(configFile, settings);
   const { recommendedLimits } = await getHardware();
   const threads = settings.limits.cpuThreads ?? recommendedLimits.cpuThreads;

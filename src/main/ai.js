@@ -56,44 +56,52 @@ function normalize({ setting, value }, knownAlgos) {
 function createAdvisor({ dataDir, getKey }) {
   const usageFile = path.join(dataDir, 'ai-usage.json');
   let model = null;
+  let models = null;
 
-  const today = () => new Date().toISOString().slice(0, 10);
+  // Google's free quota resets at midnight Pacific time, so "today" is the Pacific date.
+  const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   function usage() {
-    try { const u = JSON.parse(fs.readFileSync(usageFile, 'utf8')); if (u.date === today()) return u; } catch { /* first use */ }
-    return { date: today(), requests: 0, tokens: 0 };
+    try { const u = JSON.parse(fs.readFileSync(usageFile, 'utf8')); if (u.date === today()) return { models: {}, ...u }; } catch { /* first use */ }
+    return { date: today(), requests: 0, tokens: 0, models: {} };
   }
-  function count(tokens) {
+  function save(change) {
     const u = usage();
-    fs.writeFileSync(usageFile, JSON.stringify({ ...u, requests: u.requests + 1, tokens: u.tokens + (Number(tokens) || 0) }));
+    change(u);
+    fs.writeFileSync(usageFile, JSON.stringify(u));
+  }
+  const modelUse = (u, m) => (u.models[m] ??= { used: 0, limit: null });
+
+  /** Google sends no quota headers; its 429 body names the exact daily limit for that model. Returns it, or null. */
+  function dailyLimitFrom(err) {
+    for (const d of err?.details || []) for (const v of d.violations || []) {
+      if (/PerDay/i.test(v.quotaId || '') && Number(v.quotaValue) > 0) return Number(v.quotaValue);
+    }
+    return null;
   }
 
-  async function call(url, key, body, purpose) {
-    const res = await net.request(url, { purpose, accept: 'application/json', timeoutMs: 60000, method: body ? 'POST' : 'GET',
+  async function send(url, key, body, purpose, timeoutMs) {
+    return net.request(url, { purpose, accept: 'application/json', timeoutMs, method: body ? 'POST' : 'GET',
       headers: { 'x-goog-api-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-    if (res.status === 429) throw new Error('Gemini\'s free quota is used up for now (Google answered 429). Try again in a minute, or tomorrow if it\'s the daily limit.');
-    if ([400, 401, 403].includes(res.status)) {
-      const msg = (await res.json().catch(() => null))?.error?.message || '';
-      throw new Error(/api key/i.test(msg) ? 'Google rejected the Gemini API key. Check it in Settings.' : `Gemini refused the request: ${msg || res.status}`);
-    }
-    if (!res.ok) throw new Error(`Gemini answered ${res.status}. Try again in a bit.`);
-    return res.json();
+  }
+  async function refused(res) {
+    const msg = (await res.json().catch(() => null))?.error?.message || '';
+    return new Error(/api key/i.test(msg) ? 'Google rejected the Gemini API key. Check it in Settings.' : `Gemini refused the request: ${msg || res.status}`);
   }
 
-  /** Newest stable Flash model this key can use (free tier). Falls back to Google's "latest Flash" alias. */
-  async function pickModel(key) {
-    if (model) return model;
-    try {
-      const list = await call(`${API}/models?pageSize=200`, key, null, 'Gemini: which models your key can use');
-      const ver = n => Number(n.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
-      const ok = (list.models || []).map(m => m.name.replace(/^models\//, ''))
-        .filter(n => /^gemini-\d+(\.\d+)?-flash$/.test(n))
-        .sort((a, b) => ver(b) - ver(a));
-      model = ok[0] || 'gemini-flash-latest';
-    } catch (err) {
-      if (/key|quota/i.test(err.message)) throw err;
-      model = 'gemini-flash-latest';
-    }
-    return model;
+  /**
+   * Models to try, fastest first. Measured 2026-12-19: Flash-Lite answers in about 1 s; full Flash took 35-60 s
+   * and the newest one was often "overloaded" (503). The next ones are used when one is busy or out of quota.
+   */
+  async function pickModels(key) {
+    if (models) return models;
+    const res = await send(`${API}/models?pageSize=200`, key, null, 'Gemini: which models your key can use', 20000);
+    if ([400, 401, 403].includes(res.status)) throw await refused(res);
+    const names = res.ok ? ((await res.json()).models || []).map(m => m.name.replace(/^models\//, '')) : [];
+    const ver = n => Number(n.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+    const newest = re => names.filter(n => re.test(n)).sort((a, b) => ver(b) - ver(a));
+    models = [...newest(/^gemini-\d+(\.\d+)?-flash-lite$/).slice(0, 2), 'gemini-flash-lite-latest', ...newest(/^gemini-\d+(\.\d+)?-flash$/).slice(0, 2)];
+    models = [...new Set(models)];
+    return models;
   }
 
   /**
@@ -111,23 +119,49 @@ function createAdvisor({ dataDir, getKey }) {
     const context = snapshot
       ? `Snapshot of this PC right now (JSON):\n${JSON.stringify(snapshot)}`
       : 'The user has NOT allowed sharing their mining stats, so you have no numbers from this PC. Answer generally and mention they can allow it in Settings > Privacy for advice about their own setup.';
-    const m = await pickModel(key);
-    const r = await call(`${API}/models/${m}:generateContent`, key, {
+    const body = {
       systemInstruction: { parts: [{ text: SYSTEM }] },
       contents: [...turns, { role: 'user', parts: [{ text: `${context}\n\nQuestion: ${q}` }] }],
       tools: TOOLS,
-      generationConfig: { temperature: 0.3, maxOutputTokens: 4096 },
-    }, `Gemini (${m}): your question${snapshot ? ' plus your mining stats' : ''}`);
-    count(r.usageMetadata?.totalTokenCount);
-    const parts = r.candidates?.[0]?.content?.parts || [];
-    const text = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
-    const proposals = parts.map(p => p.functionCall).filter(f => f?.name === 'propose_setting_change' && f.args)
-      .map(f => ({ setting: String(f.args.setting), value: String(f.args.value ?? ''), reason: String(f.args.reason ?? '') }));
-    if (!text && !proposals.length) throw new Error(r.candidates?.[0]?.finishReason === 'SAFETY' ? 'Gemini declined to answer that.' : 'Gemini sent an empty answer. Try asking again.');
-    return { text, proposals, model: m };
+      generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
+    };
+    let last = 'Gemini is busy right now. Try again in a minute.';
+    for (const m of await pickModels(key)) {
+      const u = usage();
+      if (modelUse(u, m).limit != null && modelUse(u, m).used >= modelUse(u, m).limit) continue; // known to be out for today
+      let res;
+      try { res = await send(`${API}/models/${m}:generateContent`, key, body, `Gemini (${m}): your question${snapshot ? ' plus your mining stats' : ''}`, /lite/.test(m) ? 20000 : 45000); }
+      catch { last = `${m} took too long to answer.`; continue; } // timeout or network: try the next model
+      if (res.status === 429) {
+        const limit = dailyLimitFrom((await res.json().catch(() => null))?.error);
+        if (limit) save(x => { const mu = modelUse(x, m); mu.limit = limit; mu.used = Math.max(mu.used, limit); });
+        last = limit ? `You've used all ${limit} of today's free questions for every available model. They reset at midnight Pacific time.` : 'Gemini\'s free per-minute limit was hit. Wait a minute and ask again.';
+        continue;
+      }
+      if (res.status >= 500) { last = 'Gemini is overloaded right now (Google answered 503). Try again in a minute.'; continue; }
+      if (!res.ok) throw await refused(res);
+      const r = await res.json();
+      model = m;
+      save(x => { x.requests += 1; x.tokens += Number(r.usageMetadata?.totalTokenCount) || 0; modelUse(x, m).used += 1; });
+      const parts = r.candidates?.[0]?.content?.parts || [];
+      const text = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
+      const proposals = parts.map(p => p.functionCall).filter(f => f?.name === 'propose_setting_change' && f.args)
+        .map(f => ({ setting: String(f.args.setting), value: String(f.args.value ?? ''), reason: String(f.args.reason ?? '') }));
+      if (!text && !proposals.length) throw new Error(r.candidates?.[0]?.finishReason === 'SAFETY' ? 'Gemini declined to answer that.' : 'Gemini sent an empty answer. Try asking again.');
+      return { text, proposals, model: m };
+    }
+    throw new Error(last);
   }
 
-  return { ask, usage, model: () => model };
+  /** For the status line: which model answers first, and its real daily limit once Google has told us. */
+  function status() {
+    const u = usage();
+    const first = (models || []).find(m => !(modelUse(u, m).limit != null && modelUse(u, m).used >= modelUse(u, m).limit)) ?? model;
+    const mu = first ? modelUse(u, first) : null;
+    return { requests: u.requests, model: first, left: mu?.limit != null ? Math.max(0, mu.limit - mu.used) : null, limit: mu?.limit ?? null };
+  }
+
+  return { ask, usage, status, model: () => model };
 }
 
 module.exports = { createAdvisor, normalize, PROPOSABLE, SYSTEM };

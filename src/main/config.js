@@ -27,7 +27,8 @@ const SCHEMA = {
   'mining.worker': { type: 'string', maxLength: 32, def: null, nullable: true },
   'mining.useCpu': { type: 'boolean', def: true },
   'mining.useGpu': { type: 'boolean', def: true },
-  'mining.running': { type: 'boolean', def: false }, // so mining resumes after an update restart
+  'mining.running': { type: 'boolean', def: false },
+  'mining.consented': { type: 'boolean', def: false }, // the Start form's "I understand" box, ticked once // so mining resumes after an update restart
   'device.name': { type: 'string', maxLength: 64, def: null, nullable: true },
   'device.id': { type: 'uuid', def: null, nullable: true, readonly: true }, // set once by the app
 };

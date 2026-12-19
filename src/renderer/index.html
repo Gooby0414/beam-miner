@@ -271,7 +271,12 @@
           <h3>What your PC earns right now</h3>
           <p class="muted small" id="profit-empty">Start mining with a BTC address on the Mining page. The auto-switch fills this in within a minute.</p>
           <table class="plan-table"><thead><tr><th>Device</th><th>Mining</th><th>Speed</th><th>Pays (after fees)</th><th>In USD</th></tr></thead><tbody id="profit-table"></tbody></table>
-          <p class="small" id="profit-total"></p>
+          <div class="grid g3" id="profit-totals" hidden>
+            <div class="card stat"><div class="sub">Total per day</div><div class="value" id="pt-day">—</div><div class="sub" id="pt-day-sub"></div></div>
+            <div class="card stat"><div class="sub">Per month (30 days)</div><div class="value" id="pt-month">—</div><div class="sub" id="pt-month-sub"></div></div>
+            <div class="card stat"><div class="sub">Next payout at this rate</div><div class="value" id="pt-payout">—</div><div class="sub" id="pt-payout-sub"></div></div>
+          </div>
+          <p class="sub">Before electricity. Pay rates move with the market, so these are estimates.</p>
           <p class="sub" id="profit-src"></p>
           <p class="sub">The full ranking for each device is on the Mining page. The auto-switch rechecks every 15 minutes and only switches for 10% more.</p>
         </div>

@@ -313,13 +313,13 @@ function stubNet(handler) {
 test('BEAM Intelligence: key in a header (never the URL), newest stable Flash, no stats without consent, suggestions parsed', async () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const { calls, restore } = stubNet(url => url.endsWith('/models?pageSize=200')
-    ? [200, { models: [{ name: 'models/gemini-2.5-flash' }, { name: 'models/gemini-3.0-flash' }, { name: 'models/gemini-3.5-flash-preview-09' }, { name: 'models/gemini-3.0-pro' }] }]
+    ? [200, { models: [{ name: 'models/gemini-2.5-flash' }, { name: 'models/gemini-3.0-flash' }, { name: 'models/gemini-3.5-flash-preview-09' }, { name: 'models/gemini-3.0-pro' }, { name: 'models/gemini-3.0-flash-lite' }, { name: 'models/gemini-2.5-flash-lite' }] }]
     : [200, { usageMetadata: { totalTokenCount: 50 }, candidates: [{ content: { parts: [{ text: 'Yescrypt is best.' },
       { functionCall: { name: 'propose_setting_change', args: { setting: 'autoswitch.exclude', value: 'kawpow', reason: 'pays least' } } }] } }] }]);
   try {
     const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
     const r = await ai.ask('best coin?', [], null);
-    assert.equal(r.model, 'gemini-3.0-flash');
+    assert.equal(r.model, 'gemini-3.0-flash-lite');
     assert.equal(r.text, 'Yescrypt is best.');
     assert.deepEqual(r.proposals, [{ setting: 'autoswitch.exclude', value: 'kawpow', reason: 'pays least' }]);
     for (const c of calls) { assert.ok(!c.url.includes('AIza')); assert.equal(c.headers['x-goog-api-key'], 'AIzaTESTKEY0123456789abcdef'); }
@@ -330,11 +330,25 @@ test('BEAM Intelligence: key in a header (never the URL), newest stable Flash, n
 
 test('BEAM Intelligence: 429 explains the free quota; suggestions are type-checked and limited', async () => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-  const { restore } = stubNet(() => [429, {}]);
+  // Lite model out of its real daily quota -> remembers Google's limit and answers with the next model; a 503 is skipped too.
+  const quota = { error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] }] } };
+  const { calls, restore } = stubNet(url => url.includes('/models?') ? [200, { models: [{ name: 'models/gemini-3.0-flash-lite' }, { name: 'models/gemini-3.0-flash' }] }]
+    : url.includes('3.0-flash-lite') ? [429, quota] : url.includes('flash-lite-latest') ? [503, {}]
+    : [200, { candidates: [{ content: { parts: [{ text: 'ok' }] } }] }]);
   try {
     const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
-    await assert.rejects(ai.ask('hi', [], null), /quota/);
+    const r = await ai.ask('hi', [], null);
+    assert.equal(r.model, 'gemini-3.0-flash');
+    assert.deepEqual(ai.usage().models['gemini-3.0-flash-lite'], { used: 20, limit: 20 });
+    assert.deepEqual(ai.status(), { requests: 1, model: 'gemini-flash-lite-latest', left: null, limit: null });
+    const before = calls.length; await ai.ask('again', [], null);
+    assert.ok(!calls.slice(before).some(c => c.url.includes('3.0-flash-lite:')), 'skips a model known to be out for today');
   } finally { restore(); }
+  { const { restore: r2 } = stubNet(url => url.includes('/models?') ? [200, { models: [] }] : [429, {}]);
+    try {
+      const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
+      await assert.rejects(ai.ask('hi', [], null), /per-minute limit/);
+    } finally { r2(); } }
   const { normalize } = require('../src/main/ai');
   const algos = ['yescrypt', 'yespowerR16', 'kawpow'];
   assert.deepEqual(normalize({ setting: 'autoswitch.exclude', value: 'KawPow, yespowerr16' }, algos), { value: 'kawpow,yespowerR16' });

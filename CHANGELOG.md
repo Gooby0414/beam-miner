@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.1
+- BEAM Intelligence answers in about 1-5 seconds instead of 1-2 minutes: it uses Gemini Flash-Lite (measured: under 1 s, same answers on mining questions; full Flash took 35-60 s and the newest was often overloaded). If one model is busy or out of quota, it tries the next one.
+- Questions left: Google sends no quota numbers until a limit is hit. When it is, the app saves Google's exact daily limit for that model and shows how many free questions are left, resetting at midnight Pacific time.
+- The Start form's "I understand" box stays ticked once you've ticked it, including after updates.
+- Profitability: total per day, per month, and estimated days to the next zpool payout.
+
 ## 0.3.0
 - BEAM Intelligence (Phase 3): ask Gemini about your mining, with your own free API key. If you allow it in Settings, it reads this PC's hashrates, auto-switch tables, earnings and hardware (never your address or key) and answers from those numbers. It can suggest a change (CPU threads, CPU/GPU on or off, algorithms the auto-switch skips) with an Apply button; nothing changes until you click it. Picks the newest stable Gemini Flash model your key can use, counts questions per day, explains when the free quota runs out.
 - Profitability page: what each device mines now, sats and USD per day and month, where the pay rates come from, and which algorithms are excluded.

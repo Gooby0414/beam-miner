@@ -334,7 +334,16 @@ function renderProfit() {
       el('td', { text: usd ? `$${(btc * usd).toFixed(2)}/day` : '—' })]);
   }));
   $('#profit-empty').hidden = rows.length > 0;
-  $('#profit-total').textContent = rows.length ? `Total about ${(total * 1e8).toFixed(0)} sats/day${usd ? ` ≈ $${(total * usd).toFixed(2)}/day, $${(total * usd * 30).toFixed(2)}/month` : ''}, before electricity.` : '';
+  $('#profit-totals').hidden = !rows.length;
+  $('#pt-day').textContent = `${(total * 1e8).toFixed(0)} sats`;
+  $('#pt-day-sub').textContent = usd ? `≈ $${(total * usd).toFixed(2)} per day` : 'per day';
+  $('#pt-month').textContent = usd ? `$${(total * usd * 30).toFixed(2)}` : `${(total * 30 * 1e8).toFixed(0)} sats`;
+  $('#pt-month-sub').textContent = `${(total * 30 * 1e8).toFixed(0)} sats over 30 days`;
+  const zp = LAST_EARN?.sources?.find(x => x.name === 'zpool');
+  const zRate = rows.filter(([d, p]) => !(d === 'cpu' && p.algo === 'randomx')).reduce((t, [, p]) => t + (p.ranking.find(x => x.algo === p.algo)?.btcPerDay ?? 0), 0);
+  const days = zp && zRate > 0 ? Math.max(0, (zp.threshold - zp.pending) / zRate) : null;
+  $('#pt-payout').textContent = days == null ? '—' : days < 1 ? 'Today' : `~${Math.ceil(days)} days`;
+  $('#pt-payout-sub').textContent = zp ? `zpool pays at ${zp.threshold} BTC; ${(100 * zp.pending / zp.threshold).toFixed(1)}% there` : 'Refresh earnings on the Mining page';
   const checked = rows.map(([, p]) => p.checkedAt).filter(Boolean).sort().at(-1);
   $('#profit-src').textContent = `Pay rates: zpool's actual payouts over the last 24 hours (zpool.ca/api/status); RandomX: Monero network difficulty and reward (MoneroOcean) and prices (CoinGecko). Speeds: measured on this PC. Fees already taken off.${checked ? ` Last checked ${new Date(checked).toLocaleTimeString()}.` : ''}`;
   const ex = CONFIG?.autoswitch?.exclude;
@@ -348,7 +357,8 @@ const aiHistory = [];
 const plain = t => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').replace(/^-{3,}\s*$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 async function renderAiStatus() {
   const s = await window.beam.aiStatus();
-  $('#ai-status').textContent = s.hasKey ? `${s.model ?? 'Gemini Flash'} · ${s.usage.requests} questions today` : 'No Gemini key';
+  $('#ai-status').textContent = !s.hasKey ? 'No Gemini key'
+    : `${s.requests} asked today · ${s.left != null ? `${s.left} of ${s.limit} free questions left on ${s.model} (resets midnight Pacific)` : 'Google shows the exact daily limit once you reach it; then it appears here'}`;
   $('#ai-note').textContent = !s.hasKey ? 'Add your free Gemini API key in Settings (get one at aistudio.google.com) to use BEAM Intelligence.'
     : s.consent ? 'It can see your hashrates, auto-switch tables, earnings and hardware (never your address or key).'
     : 'It can\'t see your mining stats yet, so answers are general. Allow it in Settings > Privacy for advice about your own PC.';
@@ -402,6 +412,7 @@ function wireMining() {
   if (CONFIG.mining?.worker) form.worker.value = CONFIG.mining.worker;
   form.useCpu.checked = CONFIG.mining?.useCpu ?? true;
   form.useGpu.checked = CONFIG.mining?.useGpu ?? true;
+  form.consent.checked = Boolean(CONFIG.mining?.consented);
   $('#engine-install').addEventListener('click', async () => {
     $('#engine-install').disabled = true;
     $('#engine-msg').textContent = 'Downloading the engines and checking their SHA-256…';
