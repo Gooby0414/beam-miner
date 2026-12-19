@@ -381,3 +381,14 @@ test('BTC addresses: checksum catches one-character typos', () => {
   for (const a of bad) assert.equal(validBtc(a), false, a);
   assert.equal(coinFor('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb'), null);
 });
+
+test('history: keeps 90 days, skips damaged lines, reads by time', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { createHistory } = require('../src/main/history.js');
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'beam-h-')), 'history.jsonl');
+  fs.writeFileSync(f, JSON.stringify({ t: Date.now() - 100 * 864e5 }) + '\n{cut off\n' + JSON.stringify({ t: Date.now() - 864e5 }) + '\n');
+  const h = createHistory(f);
+  h.append({ t: Date.now(), cpu: { algo: 'yescrypt', hs: 13700, sats: 300 } });
+  assert.equal(h.read(0).length, 2);
+  assert.equal(h.read(Date.now() - 3600e3).length, 1);
+});

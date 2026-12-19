@@ -31,10 +31,6 @@ const ICON = {
 };
 
 const PLANNED = {
-  analytics: { phase: 5, title: 'Analytics', intro: 'History of what your hardware actually did.', items: [
-    'Hashrate, temperature and power charts over time',
-    'Earnings history split into estimated, confirmed and received',
-    'Schedules, gaming mode and notifications'] },
 };
 
 const NAV = [
@@ -83,6 +79,7 @@ function showPage() {
     if (id === 'transparency') renderNetwork();
     if (id === 'profit') renderProfit();
     if (id === 'intel') renderAiStatus();
+    if (id === 'analytics') renderAnalytics();
   }
 }
 
@@ -319,6 +316,152 @@ async function refreshEarnings() {
 }
 
 // ---------- Profitability ----------
+// ---------- Analytics ----------
+// Colors validated for colorblind separation and contrast on the panel (dataviz validator, dark surface #0d0d13).
+const AN_COLOR = { cpu: '#d28e05', gpu: '#338ced', total: '#c7cdd6' };
+let AN_HOURS = 24;
+const fmtSats = v => (v == null ? '—' : `${Math.round(v).toLocaleString()} sats`);
+const fmtWhen = (t, hours) => new Date(t).toLocaleString([], hours > 24 ? { month: 'short', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+
+/** Average samples into about 240 buckets; an empty bucket stays null so the line shows a gap. */
+function bucketize(samples, from, to, pick) {
+  const n = 240, size = (to - from) / n, sums = new Array(n).fill(0), counts = new Array(n).fill(0), extra = new Array(n).fill(null);
+  for (const s of samples) {
+    const v = pick(s);
+    if (v == null || !Number.isFinite(v.y ?? v)) continue;
+    const i = Math.min(n - 1, Math.floor((s.t - from) / size));
+    if (i < 0) continue;
+    sums[i] += v.y ?? v; counts[i]++; extra[i] = v.note ?? extra[i];
+  }
+  return sums.map((sum, i) => ({ t: from + (i + 0.5) * size, y: counts[i] ? sum / counts[i] : null, note: extra[i] }));
+}
+
+/** Single-axis line chart with a hover crosshair. series: [{ name, color, points: [{t, y, note}] }]. */
+function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
+  host.replaceChildren();
+  const all = series.flatMap(s => s.points.map(p => p.y)).filter(v => v != null);
+  if (!all.length) { host.append(el('div', { class: 'an-none', text: 'Nothing recorded in this range yet.' })); return; }
+  const W = Math.max(320, host.clientWidth || 720), H = host.clientHeight || 180, L = 64, R = series.length > 1 ? 44 : 12, T = 10, B = 22;
+  let lo = zero ? 0 : Math.min(...all), hi = Math.max(...all);
+  if (hi === lo) { hi = hi ? hi * 1.2 : 1; lo = zero ? 0 : lo * 0.8; }
+  // Round axis steps (1, 2, 2.5, 5 x 10^n) so the labels read 0 / 200 / 400 / 600, not 198 / 396 / 594.
+  const raw = (hi - lo) / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => k >= raw);
+  lo = Math.floor(lo / step) * step; hi = lo + step * Math.ceil((hi - lo) / step - 1e-9); if (hi - lo < step * 3) hi = lo + step * 3;
+  const x = t => L + (t - from) / (to - from) * (W - L - R), y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const ns = 'http://www.w3.org/2000/svg', mk = (tag, a) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': series.map(s => s.name).join(' and ') + ' over time' });
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    const yy = y(v);
+    svg.append(mk('line', { class: 'grid-l', x1: L, x2: W - R, y1: yy, y2: yy }));
+    const lab = mk('text', { class: 'ax', x: L - 8, y: yy + 4, 'text-anchor': 'end' }); lab.textContent = fmt(v, true); svg.append(lab);
+  }
+  const nt = W < 560 ? 2 : 3;
+  for (let i = 0; i <= nt; i++) {
+    const t = from + (to - from) * i / nt, lab = mk('text', { class: 'ax', x: x(t), y: H - 4, 'text-anchor': i === 0 ? 'start' : i === nt ? 'end' : 'middle' });
+    lab.textContent = fmtWhen(t, hours); svg.append(lab);
+  }
+  for (const s of series) {
+    let d = '', pen = false;
+    for (const p of s.points) { if (p.y == null) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.y).toFixed(1)}`; pen = true; }
+    svg.append(mk('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    const last = [...s.points].reverse().find(p => p.y != null);
+    if (series.length > 1 && last) { const lab = mk('text', { class: 'lab', x: x(last.t) + 6, y: y(last.y) + 4 }); lab.textContent = s.name; svg.append(lab); }
+  }
+  const xh = mk('line', { class: 'xh', y1: T, y2: H - B, visibility: 'hidden' }); svg.append(xh);
+  const dots = series.map(s => { const c = mk('circle', { r: 4, fill: s.color, stroke: '#0d0d13', 'stroke-width': 2, visibility: 'hidden' }); svg.append(c); return c; });
+  const tip = el('div', { class: 'an-tip', hidden: true });
+  const hit = mk('rect', { x: L, y: 0, width: W - L - R, height: H, fill: 'transparent' }); svg.append(hit);
+  hit.addEventListener('mousemove', ev => {
+    const box = svg.getBoundingClientRect(), px = (ev.clientX - box.left) * W / box.width;
+    const i = Math.max(0, Math.min(series[0].points.length - 1, Math.round((px - L) / (W - L - R) * series[0].points.length - 0.5)));
+    const t = series[0].points[i].t;
+    xh.setAttribute('x1', x(t)); xh.setAttribute('x2', x(t)); xh.setAttribute('visibility', 'visible');
+    const rows = [el('div', { class: 'muted', text: fmtWhen(t, Math.min(hours, 24)) })];
+    series.forEach((s, k) => {
+      const p = s.points[i];
+      dots[k].setAttribute('visibility', p.y == null ? 'hidden' : 'visible');
+      if (p.y != null) { dots[k].setAttribute('cx', x(t)); dots[k].setAttribute('cy', y(p.y)); }
+      rows.push(el('div', {}, el('span', { class: 'sw', style: `background:${s.color}` }), `${s.name}: `, el('b', { text: p.y == null ? 'not mining' : fmt(p.y) }), p.note ? ` · ${p.note}` : ''));
+    });
+    tip.replaceChildren(...rows); tip.hidden = false;
+    const left = (x(t) / W) * box.width;
+    tip.style.left = `${left > box.width * 0.6 ? left - tip.offsetWidth - 12 : left + 12}px`; tip.style.top = '6px';
+  });
+  hit.addEventListener('mouseleave', () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); dots.forEach(d => d.setAttribute('visibility', 'hidden')); });
+  host.append(svg, tip);
+}
+
+function legend(host, series) {
+  host.parentElement.querySelector('.an-legend')?.remove();
+  host.after(el('div', { class: 'an-legend' }, ...series.map(s => el('span', {}, el('span', { class: 'sw', style: `background:${s.color}` }), s.name))));
+}
+
+async function renderAnalytics() {
+  const { now, from, samples, everyMin } = await window.beam.history(AN_HOURS);
+  const hours = AN_HOURS;
+  $('#an-empty').hidden = samples.length > 0;
+  const mining = samples.filter(s => s.cpu || s.gpu);
+  const upH = mining.length * everyMin / 60;
+  $('#an-up').textContent = `${upH >= 10 ? Math.round(upH) : upH.toFixed(1)} h`;
+  $('#an-up-sub').textContent = `${Math.round(100 * upH / hours)}% of the last ${hours >= 48 ? `${hours / 24} days` : `${hours} hours`}`;
+  const est = samples.reduce((t, s) => t + ((s.cpu?.sats ?? 0) + (s.gpu?.sats ?? 0)) * everyMin / 1440, 0);
+  $('#an-est').textContent = mining.length ? fmtSats(est) : '—';
+  const usd = LAST_EARN?.usd;
+  $('#an-est-sub').textContent = mining.length && usd ? `≈ $${(est / 1e8 * usd).toFixed(2)} from the pay rate` : 'from the pay rate';
+  const lives = samples.filter(s => s.life != null);
+  const conf = lives.length > 1 ? lives.at(-1).life - lives[0].life : null;
+  $('#an-conf').textContent = conf == null ? '—' : fmtSats(conf);
+  $('#an-conf-sub').textContent = conf == null ? 'needs two earnings checks in this range' : 'confirmed lags the estimate by a few hours';
+  const rates = mining.map(s => (s.cpu?.sats ?? 0) + (s.gpu?.sats ?? 0)).filter(v => v > 0);
+  $('#an-rate').textContent = rates.length ? Math.round(rates.reduce((a, b) => a + b, 0) / rates.length).toLocaleString() : '—';
+
+  const to = now;
+  const satsFmt = (v, axis) => (axis ? Math.round(v).toLocaleString() : `${Math.round(v).toLocaleString()} sats/day`);
+  const paySeries = [
+    { name: 'CPU', color: AN_COLOR.cpu, points: bucketize(samples, from, to, s => s.cpu?.sats != null ? { y: s.cpu.sats, note: s.cpu.algo } : null) },
+    { name: 'GPU', color: AN_COLOR.gpu, points: bucketize(samples, from, to, s => s.gpu?.sats != null ? { y: s.gpu.sats, note: s.gpu.algo } : null) },
+  ];
+  lineChart($('#an-pay'), { series: paySeries, from, to, fmt: satsFmt, hours });
+  legend($('#an-pay'), paySeries);
+  lineChart($('#an-life'), { series: [{ name: 'Confirmed', color: AN_COLOR.total, points: bucketize(samples, from, to, s => s.life) }],
+    from, to, fmt: (v, axis) => (axis ? Math.round(v).toLocaleString() : fmtSats(v)), hours, zero: false });
+  // Speed as % of that algorithm's usual (median) speed in this range: algorithms differ by up to 1000x in H/s.
+  const median = a => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+  for (const d of ['cpu', 'gpu']) {
+    const byAlgo = {};
+    for (const s of samples) if (s[d]?.hs) (byAlgo[s[d].algo] ??= []).push(s[d].hs);
+    const usual = Object.fromEntries(Object.entries(byAlgo).map(([a, v]) => [a, median(v)]));
+    lineChart($(`#an-${d}`), { series: [{ name: d.toUpperCase(), color: AN_COLOR[d],
+      points: bucketize(samples, from, to, s => s[d]?.hs ? { y: 100 * s[d].hs / usual[s[d].algo], note: `${fmtHr(s[d].hs)} on ${s[d].algo}` } : null) }],
+      from, to, fmt: (v, axis) => `${Math.round(v)}%`, hours });
+  }
+  lineChart($('#an-temp'), { series: [{ name: 'GPU', color: AN_COLOR.gpu, points: bucketize(samples, from, to, s => s.gpu?.tempC != null ? { y: s.gpu.tempC, note: s.gpu.w != null ? `${s.gpu.w} W` : null } : null) }],
+    from, to, fmt: (v, axis) => `${Math.round(v)} °C`, hours, zero: false });
+
+  const groups = {};
+  for (const s of samples) for (const d of ['cpu', 'gpu']) {
+    if (!s[d]) continue;
+    const g = groups[`${d}|${s[d].algo}`] ??= { d, algo: s[d].algo ?? 'unknown', n: 0, hs: [], sats: [] };
+    g.n++; if (s[d].hs) g.hs.push(s[d].hs); if (s[d].sats != null) g.sats.push(s[d].sats);
+  }
+  const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  const rows = Object.values(groups).sort((a, b) => a.d.localeCompare(b.d) || b.n - a.n);
+  $('#an-algos').replaceChildren(...(rows.length ? rows.map(g => el('tr', {},
+    el('td', { text: g.d.toUpperCase() }), el('td', { text: g.algo }), el('td', { text: fmtDur(g.n * everyMin * 60) }),
+    el('td', { text: fmtHr(avg(g.hs)) }), el('td', { text: avg(g.sats) == null ? '—' : `${Math.round(avg(g.sats)).toLocaleString()} sats/day` })))
+    : [el('tr', {}, el('td', { colspan: 5, class: 'muted', text: 'Nothing mined in this range yet.' }))]));
+}
+
+function wireAnalytics() {
+  document.querySelectorAll('.an-r').forEach(b => b.addEventListener('click', () => {
+    AN_HOURS = Number(b.dataset.h);
+    document.querySelectorAll('.an-r').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    renderAnalytics();
+  }));
+  setInterval(() => { if (!$('#page-analytics').hidden) renderAnalytics(); }, 5 * 60 * 1000);
+  window.addEventListener('resize', () => { if (!$('#page-analytics').hidden) renderAnalytics(); });
+}
+
 function renderProfit() {
   const usd = LAST_EARN?.usd;
   const rows = ['cpu', 'gpu'].map(d => [d, LAST_PLANS[d]]).filter(([, p]) => p);
@@ -561,6 +704,7 @@ async function boot() {
   renderDevice();
   wireMining();
   wireIntel();
+  wireAnalytics();
 
   try {
     renderHardware(await window.beam.hardware());

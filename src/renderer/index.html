@@ -287,6 +287,31 @@
           <p class="sub">BEAM Intelligence can suggest skipping an algorithm. It only happens if you click Apply.</p>
         </div>
       </section>
+      <section id="page-analytics" class="page" hidden>
+        <div class="an-range" role="group" aria-label="Time range">
+          <button class="btn an-r" data-h="24" aria-pressed="true">24 hours</button>
+          <button class="btn an-r" data-h="168" aria-pressed="false">7 days</button>
+          <button class="btn an-r" data-h="720" aria-pressed="false">30 days</button>
+        </div>
+        <p class="muted small" id="an-empty" hidden>History starts with this version: the app writes down what your PC mined every 5 minutes while it's open, and only on this PC. Check back in an hour.</p>
+        <div class="grid g4" id="an-tiles">
+          <div class="card stat"><div class="sub">Time mining</div><div class="value" id="an-up">—</div><div class="sub" id="an-up-sub"></div></div>
+          <div class="card stat"><div class="sub">Estimated earned</div><div class="value" id="an-est">—</div><div class="sub" id="an-est-sub"></div></div>
+          <div class="card stat"><div class="sub">Confirmed by the pools</div><div class="value" id="an-conf">—</div><div class="sub" id="an-conf-sub"></div></div>
+          <div class="card stat"><div class="sub">Average while mining</div><div class="value" id="an-rate">—</div><div class="sub">sats/day, CPU + GPU</div></div>
+        </div>
+        <div class="card"><h3>Pay rate</h3><p class="muted small">What each device was earning, in sats/day after fees, at the speed it actually reached.</p><div class="an-chart" id="an-pay"></div></div>
+        <div class="card"><h3>Confirmed earnings</h3><p class="muted small">Your lifetime total as the pools confirm it (never goes down). Updates every 10 minutes while the app is open.</p><div class="an-chart" id="an-life"></div></div>
+        <div class="grid g2">
+          <div class="card"><h3>CPU speed</h3><p class="muted small">Percent of its usual speed on whatever it was mining, so a slowdown stands out. Hover for the real speed.</p><div class="an-chart" id="an-cpu"></div></div>
+          <div class="card"><h3>GPU speed</h3><p class="muted small">Percent of its usual speed on whatever it was mining, so a slowdown stands out. Hover for the real speed.</p><div class="an-chart" id="an-gpu"></div></div>
+        </div>
+        <div class="card"><h3>GPU temperature</h3><p class="muted small">Your CPU's temperature isn't readable on this PC, so only the GPU is shown.</p><div class="an-chart" id="an-temp"></div></div>
+        <div class="card"><h3>Time per algorithm</h3>
+          <table class="plan-table"><thead><tr><th>Device</th><th>Algorithm</th><th>Time</th><th>Average speed</th><th>Average pay</th></tr></thead><tbody id="an-algos"></tbody></table>
+        </div>
+      </section>
+
       <section id="page-intel" class="page" hidden>
         <div class="card">
           <div class="row-between"><h3>BEAM Intelligence</h3><span class="muted small" id="ai-status"></span></div>

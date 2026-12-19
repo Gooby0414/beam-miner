@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.4.1
+- New Analytics page: time mining, estimated and confirmed earnings, pay rate per device, confirmed lifetime earnings, CPU and GPU speed (as % of usual, so slowdowns stand out), GPU temperature and time per algorithm, over 24 hours, 7 days or 30 days. Hover any chart for exact numbers.
+- History is recorded every 5 minutes while the app is open, kept 90 days, and stays on this PC (history.jsonl in the app data folder). Nothing is uploaded.
+
 ## 0.3.6
 - Bitcoin addresses are now checked with their real checksum (legacy 1..., 3..., bc1q... and Taproot bc1p...). A mistyped or cut-off address is refused before mining starts, so earnings can never go to an address nobody owns.
 - Phase 4 finished: payouts to your Robinhood BTC address were already working. The planned Wallets tab (address book, wallet tracking) was dropped as unneeded.

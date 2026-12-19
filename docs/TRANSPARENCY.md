@@ -25,8 +25,8 @@ How to check: open the Transparency page, or watch the process in Resource Monit
 
 ## Privacy
 
-- No telemetry, analytics, crash reporting, or accounts. **Implemented**: no such code exists.
-- Stored locally in `%APPDATA%\BEAM Miner\` (installed) or `%APPDATA%\beam-miner\` (from source): `settings.json` (plain text, readable, includes this PC's random device ID and name) and `secrets.json` (Gemini key, DPAPI-encrypted). Electron also keeps a normal browser cache there.
+- No telemetry, usage tracking, crash reporting, or accounts. **Implemented**: no such code exists. (The Analytics page is your own history, read from a file on this PC; nothing is sent anywhere.)
+- Stored locally in `%APPDATA%\BEAM Miner\` (installed) or `%APPDATA%\beam-miner\` (from source): `settings.json` (plain text, readable, includes this PC's random device ID and name) `secrets.json` (Gemini key, DPAPI-encrypted), `history.jsonl` (what each device mined, its speed, estimated pay and GPU temperature every 5 minutes, kept 90 days, for the Analytics page), `earnings.json`, `benchmarks*.json` and `ai-usage.json`. Electron also keeps a normal browser cache there.
 - The update check sends GitHub a normal HTTPS request with the `User-Agent: BEAM-Miner` header and your IP address (unavoidable for any download). Turn it off in Settings → Updates.
 - `updates.localFolder` (developer channel, off unless set by hand in settings.json) reads signed builds from a folder on this PC instead of GitHub. No network is used for that check.
 - Never collected: seed phrases, private keys, exchange logins (Robinhood or any other).

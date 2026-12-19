@@ -6,6 +6,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const call = channel => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('beam', {
+  history: hours => ipcRenderer.invoke('history:get', hours),
   appInfo: call('app:info'),
   hardware: call('hw:detect'),
   redetect: call('hw:redetect'),

@@ -27,6 +27,9 @@ const VERSION = require('../../package.json').version;
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const dataDir = app.getPath('userData');
+const { createHistory } = require('./history');
+const history = createHistory(path.join(dataDir, 'history.jsonl'));
+let lastTelemetry = null;
 const earnings = createEarnings(dataDir, address => require('./miner').coinFor(address));
 const configFile = path.join(dataDir, 'settings.json');
 let settings;
@@ -345,6 +348,30 @@ const publicPlan = device => {
 };
 const plans = () => ({ cpu: publicPlan('cpu'), gpu: publicPlan('gpu') });
 
+/** One history sample: what each device mined, how fast, what that pays, plus confirmed earnings so far. */
+function historySample() {
+  const dev = d => {
+    const s = miners[d]?.status();
+    if (!s?.running) return null;
+    const hs = s.stats?.hashrate?.[1] ?? s.stats?.hashrate?.[0] ?? null;
+    const algo = autoPlans[d]?.algo ?? s.algo ?? null;
+    const r = autoPlans[d]?.ranking?.find(x => x.algo === algo);
+    // Pay at the speed actually reached, not the benchmark.
+    const sats = r && hs > 0 && r.hashrate > 0 ? Math.round(r.btcPerDay * (hs / r.hashrate) * 1e8) : null;
+    return { algo, hs: hs > 0 ? Math.round(hs) : null, sats };
+  };
+  const cpu = dev('cpu'), gpu = dev('gpu');
+  const g = lastTelemetry?.nvidia?.[0];
+  if (gpu && g) { gpu.tempC = g.tempC ?? null; gpu.w = g.powerW != null ? Math.round(g.powerW) : null; }
+  const e = settings.mining.address ? earnings.cached(settings.mining.address) : null;
+  const sat = v => (v == null ? null : Math.round(v * 1e8));
+  return { t: Date.now(), cpu, gpu, life: e?.coin === 'BTC' ? sat(e.confirmedLifetime) : null, pend: e?.coin === 'BTC' ? sat(e.pending) : null };
+}
+handle('history:get', hours => {
+  const h = Math.min(24 * 90, Math.max(1, Number(hours) || 24));
+  return { now: Date.now(), from: Date.now() - h * 3600e3, samples: history.read(Date.now() - h * 3600e3), everyMin: 5 };
+});
+
 /** Every minute per device mining for BTC: record its hashrate, and re-plan when a check is due. */
 async function autoTick(device) {
   const p = autoPlans[device];
@@ -401,6 +428,7 @@ app.whenReady().then(() => {
       .catch(err => diag(`resume failed: ${err.message}`)), 3000);
   }
   setInterval(() => { autoTick('cpu'); autoTick('gpu'); }, 60 * 1000);
+  setInterval(() => { try { history.append(historySample()); } catch (err) { diag(`history write failed: ${err.message}`); } }, 5 * 60 * 1000);
   // RandomX is ~50% faster once huge pages work, so a speed measured without them is stale: measure it again.
   try {
     const marker = path.join(dataDir, 'randomx-measured-with-huge-pages');
@@ -423,6 +451,7 @@ app.whenReady().then(() => {
     if (!anyMining()) return;
     const { hw } = await getHardware();
     const t = await hardware.telemetry(hw.cpu.tempAvailable);
+    lastTelemetry = t;
     if (miners.cpu?.status().want && t.cpu.tempC != null && t.cpu.tempC > settings.limits.cpuMaxTempC) miners.cpu.stop(`Stopped: CPU reached ${Math.round(t.cpu.tempC)} °C, above your ${settings.limits.cpuMaxTempC} °C limit.`);
     const g = Math.max(...t.nvidia.map(n => n.tempC ?? 0));
     if (miners.gpu?.status().want && g > settings.limits.gpuMaxTempC) miners.gpu.stop(`Stopped: GPU reached ${g} °C, above your ${settings.limits.gpuMaxTempC} °C limit.`);

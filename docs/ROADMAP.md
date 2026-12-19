@@ -56,7 +56,8 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 
 ## Phase 5: Advanced
 - [ ] Schedules, gaming mode (pause when a fullscreen app or game runs), notifications
-- [ ] Analytics charts, AMD live telemetry (ADLX), multi-GPU tuning
+- [x] Analytics page: pay rate, confirmed earnings, speed, GPU temperature, time per algorithm; 90 days kept locally (v0.4.1)
+- [ ] AMD live telemetry (ADLX), multi-GPU tuning
 
 ## Phase 6: Security and public Windows release
 - [x] Signed updates without a paid certificate (Ed25519 release key)
