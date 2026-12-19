@@ -17,6 +17,7 @@ const net = require('./net');
 const { createUpdater } = require('./updater');
 const { createEngines, XMRIG_CUDA, SRBMINER, hugePagesStatus, requestHugePages } = require('./engines');
 const { rank, choose, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS } = require('./optimizer');
+const { createAdvisor, normalize } = require('./ai');
 const { createEarnings } = require('./earnings');
 const { createMiner, coinFor } = require('./miner');
 const os = require('node:os');
@@ -30,6 +31,7 @@ const earnings = createEarnings(dataDir, address => require('./miner').coinFor(a
 const configFile = path.join(dataDir, 'settings.json');
 let settings;
 let secrets;
+let advisor;
 let hwCache = null;
 let updater;
 let engines;
@@ -147,6 +149,57 @@ handle('engine:hugePages', () => hugePagesStatus(hugePagesMarker()));
 handle('engine:enableHugePages', async () => { const r = await requestHugePages(hugePagesMarker()); diag(`huge pages request: ${r}`); return r; });
 handle('earnings:cached', () => settings.mining.address ? earnings.cached(settings.mining.address) : null);
 handle('earnings:refresh', () => { if (!settings.mining.address) throw new Error('Start mining once so the app knows your receiving address.'); return earnings.refresh(settings.mining.address); });
+// ---- BEAM Intelligence (Gemini, user's own key) ----
+const proposals = new Map(); // id -> { setting, value }: only what main.js validated can be applied
+const excluded = () => new Set(String(settings.autoswitch?.exclude || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+async function aiSnapshot() {
+  const { hw } = await getHardware();
+  const e = settings.mining.address ? earnings.cached(settings.mining.address) : null;
+  const dev = d => { const s = miners[d]?.status(); return s?.running ? { algo: s.algo ?? autoPlans[d]?.algo ?? null, engine: s.engine, hashrate: s.stats?.hashrate?.[0] ?? null } : 'off'; };
+  const plan = p => p && { mining: p.algo, measuring: p.calibrating, why: p.why, lastChecked: p.checkedAt,
+    ranking: p.ranking.map(r => ({ algo: r.algo, engine: r.engine, hashrate: r.hashrate, satsPerDay: Math.round(r.btcPerDay * 1e8), trusted: r.usable })) };
+  const p = plans();
+  return {
+    at: new Date().toISOString(), payoutCoin: coinFor(settings.mining.address || '') || null,
+    mining: { cpu: dev('cpu'), gpu: dev('gpu') }, autoSwitch: { cpu: plan(p.cpu), gpu: plan(p.gpu) },
+    measuredHashrates: { cpu: benchmarks.cpu.all(), gpu: benchmarks.gpu.all() },
+    earnings: e && { coin: e.coin, lifetime: e.lifetime, waiting: e.pending, paid: e.paid, beingConfirmed: e.unconfirmed ?? 0, usdPerCoin: e.usd,
+      pools: e.sources.map(s => ({ name: s.name, waiting: s.pending, payoutAt: s.threshold, error: s.error })), updated: e.updated },
+    hardware: { cpu: hw.cpu.brand, cpuThreads: hw.cpu.threads, ramGB: Math.round(hw.memory.total / 2 ** 30), gpus: hw.gpus.map(g => g.model ?? g.name ?? 'GPU') },
+    settings: { cpuThreads: settings.limits.cpuThreads, useCpu: settings.mining.useCpu, useGpu: settings.mining.useGpu, excludedAlgorithms: [...excluded()] },
+    hugePages: hugePagesStatus(hugePagesMarker()),
+  };
+}
+/** Turns a Gemini suggestion into a validated settings patch, or explains why it can't be applied. */
+function checkProposal({ setting, value, reason }) {
+  const n = normalize({ setting, value }, [...Object.keys(CPU_ALGOS), ...Object.keys(GPU_ALGOS)]);
+  if (n.error) return { reason, error: n.error };
+  const v = n.value;
+  try { config.applyPatch(settings, { [setting]: v }); } catch (err) { return { reason, error: err.message }; }
+  const id = crypto.randomUUID();
+  proposals.set(id, { setting, value: v });
+  const label = { 'limits.cpuThreads': `Use ${v} CPU threads`, 'mining.useCpu': v ? 'Mine with the CPU' : 'Stop mining with the CPU',
+    'mining.useGpu': v ? 'Mine with the GPU' : 'Stop mining with the GPU',
+    'autoswitch.exclude': v ? `Auto-switch skips: ${v.split(',').join(', ')}` : 'Let the auto-switch use every algorithm again' }[setting];
+  return { id, label, reason, when: setting === 'autoswitch.exclude' ? 'Takes effect within a minute.' : 'Takes effect next time you press Start.' };
+}
+handle('ai:status', () => ({ hasKey: secrets.has('gemini'), consent: settings.privacy.aiShareMiningData, usage: advisor.usage(), model: advisor.model() }));
+handle('ai:ask', async ({ question, history }) => {
+  const snapshot = settings.privacy.aiShareMiningData ? await aiSnapshot() : null;
+  const r = await advisor.ask(question, history, snapshot);
+  return { ...r, proposals: r.proposals.map(checkProposal), usage: advisor.usage() };
+});
+handle('ai:apply', id => {
+  const p = proposals.get(id);
+  if (!p) throw new Error('That suggestion expired. Ask again.');
+  settings = config.applyPatch(settings, { [p.setting]: p.value });
+  config.save(configFile, settings);
+  proposals.delete(id);
+  if (p.setting === 'autoswitch.exclude') for (const d of ['cpu', 'gpu']) if (autoPlans[d]) autoPlans[d].nextCheckAt = 0;
+  diag(`AI suggestion applied by the user: ${p.setting}`);
+  return settings;
+});
+
 const idle = { running: false, want: false, log: [] };
 handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plans: plans() }));
 handle('miner:start', async args => {
@@ -217,7 +270,8 @@ async function planDevice(device, current) {
   // Measured 2026-12-18: XMRig RandomX on the CPU halves the GPU's yescrypt (SRBMiner needs CPU time to feed the GPU),
   // costing far more than RandomX gains over CPU yescrypt. So RandomX is only an option when the GPU isn't mining.
   const gpuBusy = device === 'cpu' && settings.mining.useGpu && srbReady;
-  const algos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady) && !(gpuBusy && a === 'randomx')));
+  const skip = excluded(); // algorithms the user (or an applied AI suggestion) took out of the auto-switch
+  const algos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady) && !(gpuBusy && a === 'randomx') && !skip.has(a.toLowerCase())));
   const bench = benchmarks[device].all();
   const ranking = rank(status, bench, algos);
   const fallback = device === 'gpu' ? 'kawpow' : gpuBusy ? 'yescrypt' : 'randomx';
@@ -270,8 +324,9 @@ async function autoTick(device) {
   const m = miners[device]?.status();
   if (!p || !m?.want) return;
   const hs = m.stats?.hashrate?.[1];
-  if (m.stats?.uptime > 150 && hs > 0) benchmarks[device].record(p.algo, hs);
   if (Date.now() < p.nextCheckAt) return;
+  // One reading per check (15 min, or the end of a 5-min measurement), so a short slowdown can't drag a benchmark down.
+  if (m.stats?.uptime > 150 && hs > 0) benchmarks[device].record(p.algo, hs);
   try {
     const plan = await planDevice(device, p.algo);
     if (plan.algo === p.algo) { autoPlans[device] = { ...p, ...plan, checkedAt: new Date().toISOString(), nextCheckAt: Date.now() + RECHECK_MS }; return; }
@@ -303,6 +358,7 @@ app.whenReady().then(() => {
     config.save(configFile, settings);
   }
   secrets = createStore(path.join(dataDir, 'secrets.json'), safeStorage);
+  advisor = createAdvisor({ dataDir, getKey: () => secrets.get('gemini') });
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself

@@ -14,6 +14,7 @@ const ALLOWED_HOSTS = new Set([
   'zpool.ca',                              // your BTC GPU balance (only your receiving address is sent)
   'api.moneroocean.stream',                // your XMR balance (only your receiving address is sent)
   'api.coingecko.com',                     // BTC/XMR price in USD for the earnings card
+  'generativelanguage.googleapis.com',     // BEAM Intelligence: Gemini, only when you ask it something, with your own key
 ]);
 
 const log = []; // { at, method, url, purpose, action, status? }
@@ -31,20 +32,20 @@ function isAllowed(url) {
   return u.protocol === 'https:' && ALLOWED_HOSTS.has(u.hostname);
 }
 
-async function request(url, { purpose, accept = '*/*', timeoutMs = 30000 } = {}) {
+async function request(url, { purpose, accept = '*/*', timeoutMs = 30000, method = 'GET', headers = {}, body } = {}) {
   let current = url;
   for (let hop = 0; hop < 6; hop++) {
     if (!isAllowed(current)) {
-      record({ method: 'GET', url: clean(current), purpose, action: 'blocked' });
+      record({ method, url: clean(current), purpose, action: 'blocked' });
       throw new Error(`Blocked connection to a host that is not on the allowlist: ${new URL(current).hostname}`);
     }
     const res = await fetch(current, {
-      redirect: 'manual',
-      headers: { 'User-Agent': 'BEAM-Miner', Accept: accept },
+      redirect: 'manual', method, body,
+      headers: { ...headers, 'User-Agent': 'BEAM-Miner', Accept: accept },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    record({ method: 'GET', url: clean(current), purpose, action: 'allowed', status: res.status });
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
+    record({ method, url: clean(current), purpose, action: 'allowed', status: res.status });
+    if (method === 'GET' && [301, 302, 303, 307, 308].includes(res.status)) {
       current = new URL(res.headers.get('location'), current).href;
       continue;
     }

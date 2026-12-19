@@ -31,16 +31,6 @@ const ICON = {
 };
 
 const PLANNED = {
-  profit: { phase: 3, title: 'Profitability', intro: 'Compares real net returns, not advertised gross revenue.', items: [
-    'Price, difficulty, network hashrate and block reward, each shown with its source and timestamp',
-    'Your measured hashrate and power draw, electricity cost, pool and conversion fees, payout minimums',
-    'Optional automatic switching with a minimum run time and a switching threshold, so it does not flip over tiny differences',
-    'Estimated, pending, confirmed and received amounts always kept separate'] },
-  intel: { phase: 3, title: 'BEAM Intelligence', intro: 'An optional Gemini assistant that uses your own API key.', items: [
-    'Ask why earnings changed, how to improve hashrate, or which coin suits your GPU',
-    'It only reads your mining stats if you allow it in Settings',
-    'Its suggestions are checked against your limits and need your approval; it cannot run commands',
-    'Usage meter, caching, and a clear message when the free quota runs out'] },
   wallets: { phase: 4, title: 'Wallets & Payouts', intro: 'Receiving addresses only. Never seed phrases, private keys, or exchange logins.', items: [
     'Saved addresses per coin and network, checked for format and network match',
     'A Robinhood BTC deposit address as a BTC payout destination, where the pool supports BTC payouts',
@@ -96,6 +86,8 @@ function showPage() {
   } else {
     ($(`#page-${id}`) ?? $('#page-dashboard')).hidden = false;
     if (id === 'transparency') renderNetwork();
+    if (id === 'profit') renderProfit();
+    if (id === 'intel') renderAiStatus();
   }
 }
 
@@ -265,8 +257,11 @@ function renderPlan(plans = {}) {
   }
 }
 
+let LAST_PLANS = {}, LAST_EARN = null;
 function renderMining({ cpu, gpu, plans }) {
   renderPlan(plans);
+  LAST_PLANS = plans || {};
+  if (!$('#page-profit').hidden) renderProfit();
   const on = cpu.running || gpu.running;
   const parts = [cpu, gpu].filter(m => m.running).map(m => fmtHr(m.stats?.hashrate?.[0]));
   $('#mining-pill-text').textContent = on ? `Mining · ${parts.join(' + ')}` : 'Not mining';
@@ -310,6 +305,7 @@ function renderHugePages(h) {
 }
 function renderEarnings(e) {
   if (!e) return;
+  LAST_EARN = e;
   const c = e.coin;
   $('#earn-life').textContent = coinAmt(e.lifetime, c); $('#earn-life-usd').textContent = usdAmt(e.lifetime, e.usd) + (e.unconfirmed ? ` · + ${coinAmt(e.unconfirmed, c)} being confirmed` : '');
   $('#earn-pending').textContent = coinAmt(e.pending, c); $('#earn-pending-usd').textContent = usdAmt(e.pending, e.usd);
@@ -323,6 +319,77 @@ function renderEarnings(e) {
 async function refreshEarnings() {
   try { renderEarnings(await window.beam.refreshEarnings()); }
   catch (err) { $('#earn-detail').textContent = ipcMsg(err); }
+}
+
+// ---------- Profitability ----------
+function renderProfit() {
+  const usd = LAST_EARN?.usd;
+  const rows = ['cpu', 'gpu'].map(d => [d, LAST_PLANS[d]]).filter(([, p]) => p);
+  let total = 0;
+  $('#profit-table').replaceChildren(...rows.map(([d, p]) => {
+    const r = p.ranking.find(x => x.algo === p.algo);
+    const btc = r?.btcPerDay ?? 0; total += btc;
+    return el('tr', {}, ...[el('td', { text: d.toUpperCase() }), el('td', { text: p.algo + (p.calibrating ? ' (measuring)' : '') }),
+      el('td', { text: r ? fmtHr(r.hashrate) : '—' }), el('td', { text: `${(btc * 1e8).toFixed(0)} sats/day` }),
+      el('td', { text: usd ? `$${(btc * usd).toFixed(2)}/day` : '—' })]);
+  }));
+  $('#profit-empty').hidden = rows.length > 0;
+  $('#profit-total').textContent = rows.length ? `Total about ${(total * 1e8).toFixed(0)} sats/day${usd ? ` ≈ $${(total * usd).toFixed(2)}/day, $${(total * usd * 30).toFixed(2)}/month` : ''}, before electricity.` : '';
+  const checked = rows.map(([, p]) => p.checkedAt).filter(Boolean).sort().at(-1);
+  $('#profit-src').textContent = `Pay rates: zpool's actual payouts over the last 24 hours (zpool.ca/api/status); RandomX: Monero network difficulty and reward (MoneroOcean) and prices (CoinGecko). Speeds: measured on this PC. Fees already taken off.${checked ? ` Last checked ${new Date(checked).toLocaleTimeString()}.` : ''}`;
+  const ex = CONFIG?.autoswitch?.exclude;
+  $('#profit-exclude').textContent = ex ? `The auto-switch skips: ${ex.split(',').join(', ')}.` : 'None. The auto-switch considers every algorithm.';
+  $('#profit-clear-exclude').hidden = !ex;
+}
+
+// ---------- BEAM Intelligence ----------
+const aiHistory = [];
+// Gemini answers in Markdown; shown as plain text (never HTML), so tidy the common marks.
+const plain = t => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').replace(/^-{3,}\s*$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+async function renderAiStatus() {
+  const s = await window.beam.aiStatus();
+  $('#ai-status').textContent = s.hasKey ? `${s.model ?? 'Gemini Flash'} · ${s.usage.requests} questions today` : 'No Gemini key';
+  $('#ai-note').textContent = !s.hasKey ? 'Add your free Gemini API key in Settings (get one at aistudio.google.com) to use BEAM Intelligence.'
+    : s.consent ? 'It can see your hashrates, auto-switch tables, earnings and hardware (never your address or key).'
+    : 'It can\'t see your mining stats yet, so answers are general. Allow it in Settings > Privacy for advice about your own PC.';
+  $('#ai-form').querySelector('button').disabled = !s.hasKey;
+  $('#ai-quick').querySelectorAll('button').forEach(b => { b.disabled = !s.hasKey; });
+}
+function aiMsg(role, text) {
+  const m = el('div', { class: `ai-msg ${role}`, text: plain(text) });
+  $('#ai-log').append(m); m.scrollIntoView({ block: 'end' });
+  return m;
+}
+function aiProposal(p) {
+  if (p.error) { aiMsg('note', `(A suggestion couldn't be used: ${p.error})`); return; }
+  const msg = el('span', { class: 'form-msg' });
+  const apply = el('button', { class: 'btn primary', text: 'Apply' });
+  const box = el('div', { class: 'ai-msg ai-prop' }, el('strong', { text: `Suggestion: ${p.label}` }), el('div', { class: 'muted', text: p.reason }),
+    el('div', { class: 'muted small', text: p.when }), el('div', { class: 'form-actions' }, apply, msg));
+  apply.addEventListener('click', async () => {
+    apply.disabled = true;
+    try { CONFIG = await window.beam.aiApply(p.id); msg.textContent = 'Applied'; renderProfit(); }
+    catch (err) { msg.textContent = ipcMsg(err); apply.disabled = false; }
+  });
+  $('#ai-log').append(box); box.scrollIntoView({ block: 'end' });
+}
+async function askAi(question) {
+  if (!question.trim()) return;
+  aiMsg('user', question);
+  const wait = aiMsg('model', 'Thinking…');
+  $('#ai-form').querySelector('button').disabled = true;
+  try {
+    const r = await window.beam.aiAsk({ question, history: aiHistory.slice(-12) });
+    wait.textContent = plain(r.text || 'Here is a suggestion:');
+    r.proposals.forEach(aiProposal);
+    aiHistory.push({ role: 'user', text: question }, { role: 'model', text: r.text || '' });
+  } catch (err) { wait.textContent = ipcMsg(err); wait.classList.add('err'); }
+  renderAiStatus();
+}
+function wireIntel() {
+  $('#ai-form').addEventListener('submit', e => { e.preventDefault(); const q = e.target.elements.q.value; e.target.elements.q.value = ''; askAi(q); });
+  $('#ai-quick').querySelectorAll('button').forEach(b => b.addEventListener('click', () => askAi(b.dataset.q)));
+  $('#profit-clear-exclude').addEventListener('click', async () => { CONFIG = await window.beam.setConfig({ 'autoswitch.exclude': null }); renderProfit(); });
 }
 
 function wireMining() {
@@ -484,6 +551,7 @@ async function boot() {
   refreshKeyStatus();
   renderDevice();
   wireMining();
+  wireIntel();
 
   try {
     renderHardware(await window.beam.hardware());

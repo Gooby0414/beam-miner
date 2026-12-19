@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.0
+- BEAM Intelligence (Phase 3): ask Gemini about your mining, with your own free API key. If you allow it in Settings, it reads this PC's hashrates, auto-switch tables, earnings and hardware (never your address or key) and answers from those numbers. It can suggest a change (CPU threads, CPU/GPU on or off, algorithms the auto-switch skips) with an Apply button; nothing changes until you click it. Picks the newest stable Gemini Flash model your key can use, counts questions per day, explains when the free quota runs out.
+- Profitability page: what each device mines now, sats and USD per day and month, where the pay rates come from, and which algorithms are excluded.
+- Benchmarks are recorded once per check instead of every minute, so a short slowdown (a game, an update) can't drag a measured speed down and cause a bad switch.
+
 ## 0.2.19
 - When the GPU is mining too, the CPU no longer mines RandomX: XMRig on all CPU threads halved the GPU's yescrypt speed (56 to about 28 kH/s), which cost far more than RandomX earned. The CPU stays on SRBMiner algorithms instead.
 

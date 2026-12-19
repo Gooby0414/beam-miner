@@ -172,7 +172,7 @@
             <h3>Startup and privacy</h3>
             <label class="toggle"><input type="checkbox" data-setting="startup.launchOnLogin"><span>Open BEAM Miner when I sign in to Windows</span></label>
             <p class="muted small">Opening the app never starts mining by itself.</p>
-            <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (Phase 3)</span></label>
+            <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (hashrates, auto-switch tables, earnings, hardware; never your address or key)</span></label>
             <label class="toggle"><input type="checkbox" data-setting="notifications.enabled"><span>Notifications</span></label>
             <label class="toggle disabled"><input type="checkbox" disabled><span>Telemetry: not available, BEAM Miner has none</span></label>
           </div>
@@ -223,7 +223,7 @@
                 <span class="hint">BTC (for example a Robinhood BTC deposit address): CPU earnings are paid by unMineable, GPU earnings by zpool. No account, 1% fee, each pays once its balance passes 0.00075 BTC. XMR: MoneroOcean pays both, 0% fee, from 0.003 XMR after you lower the minimum on their site.</span>
               </label>
               <label>Worker name (optional) <input type="text" name="worker" maxlength="32" spellcheck="false" placeholder="beam"></label>
-              <label class="toggle"><input type="checkbox" name="useCpu"><span>Mine with the CPU (RandomX)</span></label>
+              <label class="toggle"><input type="checkbox" name="useCpu"><span>Mine with the CPU</span></label>
               <label class="toggle" id="use-gpu-row"><input type="checkbox" name="useGpu"><span id="use-gpu-text">Mine with the NVIDIA GPU (KawPow)</span></label>
               <label class="toggle"><input type="checkbox" name="consent" required><span id="consent-text">I understand: this uses my hardware and electricity, XMRig gives 1% of mining time to its developers, the pool takes the fee above, and earnings are not guaranteed.</span></label>
               <div class="form-actions">
@@ -266,6 +266,36 @@
       </section>
 
       <!-- PLANNED (filled from app.js) -->
+      <section id="page-profit" class="page" hidden>
+        <div class="card">
+          <h3>What your PC earns right now</h3>
+          <p class="muted small" id="profit-empty">Start mining with a BTC address on the Mining page. The auto-switch fills this in within a minute.</p>
+          <table class="plan-table"><thead><tr><th>Device</th><th>Mining</th><th>Speed</th><th>Pays (after fees)</th><th>In USD</th></tr></thead><tbody id="profit-table"></tbody></table>
+          <p class="small" id="profit-total"></p>
+          <p class="sub" id="profit-src"></p>
+          <p class="sub">The full ranking for each device is on the Mining page. The auto-switch rechecks every 15 minutes and only switches for 10% more.</p>
+        </div>
+        <div class="card">
+          <h3>Excluded from auto-switch</h3>
+          <p class="small" id="profit-exclude"></p>
+          <div class="form-actions"><button class="btn" id="profit-clear-exclude" hidden>Allow every algorithm again</button></div>
+          <p class="sub">BEAM Intelligence can suggest skipping an algorithm. It only happens if you click Apply.</p>
+        </div>
+      </section>
+      <section id="page-intel" class="page" hidden>
+        <div class="card">
+          <div class="row-between"><h3>BEAM Intelligence</h3><span class="muted small" id="ai-status"></span></div>
+          <p class="muted small" id="ai-note"></p>
+          <div class="form-actions" id="ai-quick">
+            <button class="btn" data-q="Am I mining the most profitable thing right now on both my CPU and GPU? Is there anything I should change?">Am I earning the most I can?</button>
+            <button class="btn" data-q="Why did my earnings or hashrate change recently?">Why did my earnings change?</button>
+            <button class="btn" data-q="When will I get my first payout, and how could I get there sooner?">When do I get paid?</button>
+          </div>
+          <div class="ai-log" id="ai-log"></div>
+          <form id="ai-form" class="ai-form"><input type="text" name="q" maxlength="2000" autocomplete="off" spellcheck="true" placeholder="Ask about your mining…"><button class="btn primary" type="submit">Ask</button></form>
+          <p class="sub">Uses your own Gemini key, straight from this PC to Google. It can't run commands, start or stop mining, or move money. Suggestions come with an Apply button and nothing changes until you click it.</p>
+        </div>
+      </section>
       <section id="page-planned" class="page" hidden></section>
     </div>
   </main>

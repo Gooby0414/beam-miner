@@ -16,6 +16,7 @@ const SCHEMA = {
   'limits.gpuMaxTempC': { type: 'int', min: 50, max: 95, def: 80 },
   'limits.reserveRamMB': { type: 'int', min: 0, max: 1048576, def: 4096 },
   'privacy.aiShareMiningData': { type: 'boolean', def: false },
+  'autoswitch.exclude': { type: 'string', maxLength: 300, def: null, nullable: true }, // comma-separated algorithms the auto-switch skips
   'startup.launchOnLogin': { type: 'boolean', def: false },
   'notifications.enabled': { type: 'boolean', def: true },
   'updates.autoCheck': { type: 'boolean', def: true },

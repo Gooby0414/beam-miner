@@ -41,11 +41,11 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [ ] History in local SQLite or JSON-lines
 
 ### BEAM Intelligence (Gemini), part of Phase 3
-- [ ] User key only; model chosen from free-tier Flash/Flash-Lite at build time, user-selectable
-- [ ] Function calling restricted to read-only app data + "propose setting change" (validated, needs a click)
-- [ ] Consent toggle for sharing mining data (exists in Settings already)
-- [ ] Coin advisor: reads the auto-switch table (hashrates, pay, fees, payout routes) and explains or proposes the best coin for the user's payout address; never switches without the rules above or a click
-- [ ] Usage meter, response cache, 429 backoff, offline fallback
+- [x] User key only; model chosen from free-tier Flash/Flash-Lite at build time, user-selectable (v0.3.0)
+- [x] Function calling restricted to read-only app data + "propose setting change" (validated, needs a click) (v0.3.0)
+- [x] Consent toggle for sharing mining data (exists in Settings already) (v0.3.0)
+- [x] Coin advisor: reads the auto-switch table (hashrates, pay, fees, payout routes) and explains or proposes the best coin for the user's payout address; never switches without the rules above or a click (v0.3.0)
+- [ ] Usage meter (done v0.3.0), 429 message (done), response cache, offline fallback
 
 ## Phase 4: Wallets and payouts
 - [ ] Address book: coin + network + address, format and checksum validation (XMR base58, BTC bech32/base58check)

@@ -31,4 +31,7 @@ contextBridge.exposeInMainWorld('beam', {
   minerStatus: call('miner:status'),
   startMining: call('miner:start'),
   stopMining: call('miner:stop'),
+  aiStatus: call('ai:status'),
+  aiAsk: call('ai:ask'),
+  aiApply: call('ai:apply'),
 });

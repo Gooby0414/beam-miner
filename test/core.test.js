@@ -301,3 +301,46 @@ test('earnings ledger: lifetime never drops when zpool shrinks its unsold estima
     assert.ok(Math.abs(b.unconfirmed - 0.0001) < 1e-12);
   } finally { net.request = orig; }
 });
+
+function stubNet(handler) {
+  const net = require('../src/main/net');
+  const orig = net.request;
+  const calls = [];
+  net.request = async (url, opts = {}) => { calls.push({ url, ...opts }); const [status, body] = handler(url, opts); return { ok: status < 300, status, json: async () => body }; };
+  return { calls, restore: () => { net.request = orig; } };
+}
+
+test('BEAM Intelligence: key in a header (never the URL), newest stable Flash, no stats without consent, suggestions parsed', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { calls, restore } = stubNet(url => url.endsWith('/models?pageSize=200')
+    ? [200, { models: [{ name: 'models/gemini-2.5-flash' }, { name: 'models/gemini-3.0-flash' }, { name: 'models/gemini-3.5-flash-preview-09' }, { name: 'models/gemini-3.0-pro' }] }]
+    : [200, { usageMetadata: { totalTokenCount: 50 }, candidates: [{ content: { parts: [{ text: 'Yescrypt is best.' },
+      { functionCall: { name: 'propose_setting_change', args: { setting: 'autoswitch.exclude', value: 'kawpow', reason: 'pays least' } } }] } }] }]);
+  try {
+    const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
+    const r = await ai.ask('best coin?', [], null);
+    assert.equal(r.model, 'gemini-3.0-flash');
+    assert.equal(r.text, 'Yescrypt is best.');
+    assert.deepEqual(r.proposals, [{ setting: 'autoswitch.exclude', value: 'kawpow', reason: 'pays least' }]);
+    for (const c of calls) { assert.ok(!c.url.includes('AIza')); assert.equal(c.headers['x-goog-api-key'], 'AIzaTESTKEY0123456789abcdef'); }
+    assert.match(calls[1].body, /NOT allowed sharing/);
+    assert.equal(ai.usage().requests, 1);
+  } finally { restore(); }
+});
+
+test('BEAM Intelligence: 429 explains the free quota; suggestions are type-checked and limited', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { restore } = stubNet(() => [429, {}]);
+  try {
+    const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
+    await assert.rejects(ai.ask('hi', [], null), /quota/);
+  } finally { restore(); }
+  const { normalize } = require('../src/main/ai');
+  const algos = ['yescrypt', 'yespowerR16', 'kawpow'];
+  assert.deepEqual(normalize({ setting: 'autoswitch.exclude', value: 'KawPow, yespowerr16' }, algos), { value: 'kawpow,yespowerR16' });
+  assert.deepEqual(normalize({ setting: 'autoswitch.exclude', value: '' }, algos), { value: null });
+  assert.ok(normalize({ setting: 'autoswitch.exclude', value: 'rm -rf' }, algos).error);
+  assert.deepEqual(normalize({ setting: 'limits.cpuThreads', value: '16' }, algos), { value: 16 });
+  assert.ok(normalize({ setting: 'limits.cpuThreads', value: '16; drop' }, algos).error);
+  assert.ok(normalize({ setting: 'mining.address', value: 'bc1qattacker' }, algos).error);
+});

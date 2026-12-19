@@ -143,3 +143,11 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .plan-table th, .plan-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(212, 175, 106, .15); }
 .plan-table th { color: var(--muted, #9a9a9a); font-weight: 500; }
 #gpu-plan { margin: 12px 0; }
+.ai-log { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; max-height: 52vh; overflow-y: auto; }
+.ai-msg { padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; line-height: 1.5; background: var(--panel-2); border: 1px solid var(--line); max-width: 85%; }
+.ai-msg.user { align-self: flex-end; background: rgba(212, 175, 106, .10); border-color: rgba(212, 175, 106, .30); }
+.ai-msg.note { color: var(--muted); }
+.ai-msg.err { color: var(--bad); }
+.ai-prop { border-color: rgba(212, 175, 106, .55); display: flex; flex-direction: column; gap: 6px; }
+.ai-form { display: flex; gap: 8px; }
+.ai-form input { flex: 1; }
