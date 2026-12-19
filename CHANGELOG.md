@@ -2,6 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.2
+- Fixed: BEAM Intelligence failed with "v.split is not a function" whenever it suggested a CPU-threads change. A suggestion that can't be shown no longer hides the answer.
+
 ## 0.3.1
 - BEAM Intelligence answers in about 1-5 seconds instead of 1-2 minutes: it uses Gemini Flash-Lite (measured: under 1 s, same answers on mining questions; full Flash took 35-60 s and the newest was often overloaded). If one model is busy or out of quota, it tries the next one.
 - Questions left: Google sends no quota numbers until a limit is hit. When it is, the app saves Google's exact daily limit for that model and shows how many free questions are left, resetting at midnight Pacific time.

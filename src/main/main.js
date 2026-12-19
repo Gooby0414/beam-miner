@@ -180,14 +180,16 @@ function checkProposal({ setting, value, reason }) {
   proposals.set(id, { setting, value: v });
   const label = { 'limits.cpuThreads': `Use ${v} CPU threads`, 'mining.useCpu': v ? 'Mine with the CPU' : 'Stop mining with the CPU',
     'mining.useGpu': v ? 'Mine with the GPU' : 'Stop mining with the GPU',
-    'autoswitch.exclude': v ? `Auto-switch skips: ${v.split(',').join(', ')}` : 'Let the auto-switch use every algorithm again' }[setting];
+    'autoswitch.exclude': v ? `Auto-switch skips: ${String(v).split(',').join(', ')}` : 'Let the auto-switch use every algorithm again' }[setting];
   return { id, label, reason, when: setting === 'autoswitch.exclude' ? 'Takes effect within a minute.' : 'Takes effect next time you press Start.' };
 }
 handle('ai:status', () => ({ hasKey: secrets.has('gemini'), consent: settings.privacy.aiShareMiningData, ...advisor.status() }));
 handle('ai:ask', async ({ question, history }) => {
   const snapshot = settings.privacy.aiShareMiningData ? await aiSnapshot() : null;
   const r = await advisor.ask(question, history, snapshot);
-  return { ...r, proposals: r.proposals.map(checkProposal) };
+  // A bad suggestion must never cost the user the answer itself.
+  const safe = p => { try { return checkProposal(p); } catch (err) { return { reason: p.reason, error: err.message }; } };
+  return { ...r, proposals: r.proposals.map(safe) };
 });
 handle('ai:apply', id => {
   const p = proposals.get(id);
