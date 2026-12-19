@@ -12,6 +12,41 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const http = require('node:http');
 
+// ---- Bitcoin address checksums: a one-character typo would otherwise pass and the pools would pay a stranger. ----
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+/** Legacy (1...) and P2SH (3...) mainnet: base58check, double SHA-256. */
+function validBase58Btc(a) {
+  let n = 0n;
+  for (const c of a) { const i = B58.indexOf(c); if (i < 0) return false; n = n * 58n + BigInt(i); }
+  let hex = n.toString(16); if (hex.length % 2) hex = '0' + hex;
+  const bytes = Buffer.concat([Buffer.alloc(a.match(/^1*/)[0].length), Buffer.from(hex, 'hex')]);
+  if (bytes.length !== 25 || ![0x00, 0x05].includes(bytes[0])) return false;
+  const sha = b => require('node:crypto').createHash('sha256').update(b).digest();
+  return sha(sha(bytes.subarray(0, 21))).subarray(0, 4).equals(bytes.subarray(21));
+}
+/** Native SegWit (bc1q..., BIP173 bech32) and Taproot (bc1p..., BIP350 bech32m), mainnet only. */
+function validBech32Btc(addr) {
+  const CS = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  if (addr !== addr.toLowerCase() && addr !== addr.toUpperCase()) return false;
+  const a = addr.toLowerCase();
+  if (!a.startsWith('bc1') || a.length > 90) return false;
+  const data = [...a.slice(3)].map(c => CS.indexOf(c));
+  if (data.length < 7 || data.some(d => d < 0)) return false;
+  const polymod = v => { let chk = 1; for (const x of v) { const top = chk >>> 25; chk = ((chk & 0x1ffffff) << 5) ^ x;
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((top >>> i) & 1) chk ^= g; }); } return chk >>> 0; };
+  const mod = polymod([3, 3, 0, 2, 3, ...data]); // hrp "bc" expanded
+  const ver = data[0];
+  if (mod !== (ver === 0 ? 1 : 0x2bc830a3)) return false; // v0 = bech32, v1+ = bech32m
+  let acc = 0, bits = 0; const prog = [];
+  for (const d of data.slice(1, -6)) { acc = (acc << 5) | d; bits += 5; while (bits >= 8) { bits -= 8; prog.push((acc >> bits) & 0xff); } }
+  if (bits >= 5 || (acc & ((1 << bits) - 1))) return false;
+  if (ver > 16 || prog.length < 2 || prog.length > 40) return false;
+  return ver === 0 ? prog.length === 20 || prog.length === 32 : true;
+}
+const validBtc = a => typeof a === 'string' && (/^[13]/.test(a) ? validBase58Btc(a) : validBech32Btc(a));
+/** Looks like BTC but fails its checksum: almost always a typo or a cut-off paste. */
+const looksLikeBtc = a => /^[13][1-9A-HJ-NP-Za-km-z]{24,34}$|^bc1[0-9a-z]{6,87}$/i.test(a || '');
+
 // Pool terms checked against each pool's own API or servers on 2026-12-17. Each payout coin has one route per device.
 const XMR_ROUTE = {
   name: 'MoneroOcean', user: address => address, pass: worker => worker,
@@ -30,7 +65,7 @@ const POOLS = {
   },
   BTC: {
     coin: 'BTC',
-    address: /^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$|^(bc1)[0-9A-Za-z]{39,59}$/,
+    address: { test: validBtc }, // full checksum check, not just the shape
     // CPU: RandomX earns about 2.4x what GhostRider does on this class of CPU (measured 2026-12-17), so BTC goes via unMineable.
     cpu: {
       name: 'unMineable', url: 'rx.unmineable.com:3333', algo: 'rx/0', label: 'RandomX',
@@ -241,6 +276,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
 
   function start({ address, worker, threads, algo = null, engineAlgo = null, port = null, srb = false }) {
     const coin = coinFor(address);
+    if (!coin && looksLikeBtc(address)) throw new Error('That Bitcoin address fails its checksum, so it has a typo or got cut off. Copy it again from Robinhood (Bitcoin network) and paste it whole. Mining to it would send your earnings to nobody.');
     if (!coin) throw new Error('That is not a Monero (XMR) or Bitcoin (BTC) receiving address. Paste the address exactly, with no spaces.');
     if (device === 'cpu' && (!Number.isInteger(threads) || threads < 1)) throw new Error('Thread count must be at least 1.');
     if (child) return;
@@ -278,4 +314,4 @@ function poolInfo(coin, device = 'cpu', algo = null, port = null) {
   return { coin, name, url, algorithm: label, fee, payout, dashboard, source };
 }
 
-module.exports = { createMiner, buildConfig, buildSrbArgs, routeFor, coinFor, poolInfo, POOLS };
+module.exports = { validBtc, createMiner, buildConfig, buildSrbArgs, routeFor, coinFor, poolInfo, POOLS };

@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.6
+- Bitcoin addresses are now checked with their real checksum (legacy 1..., 3..., bc1q... and Taproot bc1p...). A mistyped or cut-off address is refused before mining starts, so earnings can never go to an address nobody owns.
+- Phase 4 finished: payouts to your Robinhood BTC address were already working. The planned Wallets tab (address book, wallet tracking) was dropped as unneeded.
+
 ## 0.3.5
 - Engines look after themselves: Start downloads and SHA-256-verifies any missing engine, and after you have agreed to mine once, the app repairs a missing, quarantined or changed engine at launch by itself. The Download button only shows when something is actually missing.
 - If antivirus blocks a fresh engine install, the Windows Security exclusion prompt opens by itself, once (you still approve it).

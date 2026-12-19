@@ -47,12 +47,12 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [x] Coin advisor: reads the auto-switch table (hashrates, pay, fees, payout routes) and explains or proposes the best coin for the user's payout address; never switches without the rules above or a click (v0.3.0)
 - [ ] Usage meter (done v0.3.0), 429 message (done), response cache, offline fallback
 
-## Phase 4: Wallets and payouts
-- [ ] Address book: coin + network + address, format and checksum validation (XMR base58, BTC bech32/base58check)
-- [ ] Robinhood BTC deposit address as a BTC destination (Bitcoin network only), no Robinhood login ever
+## Phase 4: Payouts ✅ (v0.3.6)
 - [x] Pool balance and payout readers (public pool APIs), Earnings card (v0.2.14)
-- [ ] Optional pool-side conversion (e.g. pools that pay XMR-mined rewards in BTC), with every fee shown
-- [ ] Clear states: estimated → pending → confirmed → paid → received
+- [x] Robinhood BTC deposit address as the payout destination (Bitcoin network only), no Robinhood login ever
+- [x] Pools convert mined coins to BTC (zpool, unMineable), fees shown on the Mining page
+- [x] BTC address checksum check (base58check, bech32, bech32m): a typo is refused before mining starts (v0.3.6)
+- Dropped 2026-12-19: address book, "received in wallet" tracking (one address is enough; Robinhood already shows deposits)
 
 ## Phase 5: Advanced
 - [ ] Schedules, gaming mode (pause when a fullscreen app or game runs), notifications

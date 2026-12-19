@@ -368,3 +368,16 @@ test('AI: a suggestion equal to the current setting is dropped', () => {
   assert.equal(isCurrent({ setting: 'autoswitch.exclude', value: 'kawpow,meowpow' }, cur), false);
   assert.equal(isCurrent({ setting: 'limits.cpuThreads', value: '24' }, undefined), false);
 });
+
+test('BTC addresses: checksum catches one-character typos', () => {
+  const { validBtc, coinFor } = require('../src/main/miner.js');
+  const good = ['1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy',
+    'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4',
+    'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3', 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'];
+  for (const a of good) assert.equal(validBtc(a), true, a);
+  const bad = ['1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLz', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5',
+    'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t', 'bc1qW508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'tb1qw508d6qejxtdg4y5r3zarvary0c5xdxpxqh',
+    'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj1', 'bc1zw508d6qejxtdg4y5r3zarvary0c5xw7kvf3t4x', ''];
+  for (const a of bad) assert.equal(validBtc(a), false, a);
+  assert.equal(coinFor('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb'), null);
+});

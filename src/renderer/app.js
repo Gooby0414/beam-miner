@@ -31,11 +31,6 @@ const ICON = {
 };
 
 const PLANNED = {
-  wallets: { phase: 4, title: 'Wallets & Payouts', intro: 'Receiving addresses only. Never seed phrases, private keys, or exchange logins.', items: [
-    'Saved addresses per coin and network, checked for format and network match',
-    'A Robinhood BTC deposit address as a BTC payout destination, where the pool supports BTC payouts',
-    'Pool balances and incoming payments tracked from public data',
-    'Conversion only through pools that actually offer it, with every fee shown, and always optional'] },
   analytics: { phase: 5, title: 'Analytics', intro: 'History of what your hardware actually did.', items: [
     'Hashrate, temperature and power charts over time',
     'Earnings history split into estimated, confirmed and received',
@@ -44,7 +39,7 @@ const PLANNED = {
 
 const NAV = [
   ['Overview', [['dashboard', 'Dashboard'], ['mining', 'Mining'], ['profit', 'Profitability'], ['intel', 'Intelligence']]],
-  ['Machine', [['hardware', 'Hardware'], ['wallets', 'Wallets'], ['analytics', 'Analytics']]],
+  ['Machine', [['hardware', 'Hardware'], ['analytics', 'Analytics']]],
   ['Trust', [['transparency', 'Transparency'], ['settings', 'Settings']]],
 ];
 
