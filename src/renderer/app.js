@@ -231,7 +231,9 @@ async function renderEngine() {
   $('#engine-install').hidden = ready && (!e.srb || e.srb.state === 'ready');
   window.beam.hugePagesStatus().then(renderHugePages);
   $('#engine-allow').hidden = ![e.state, e.cuda?.state, e.srb?.state].some(x => ['blocked', 'removed'].includes(x));
-  $('#mine-start').disabled = !ready;
+  // Start fetches and verifies any missing engine itself, so it's never blocked on the Download button.
+  $('#mine-start').disabled = false;
+  if (!ready) $('#engine-msg').textContent ||= 'Start downloads and verifies the engines first (one time, about a minute).';
   return e;
 }
 
@@ -440,12 +442,13 @@ function wireMining() {
   });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    $('#mine-msg').textContent = 'Starting…';
+    $('#mine-msg').textContent = $('#engine-install').hidden ? 'Starting…' : 'Downloading and verifying the engines, then starting (about a minute)…';
     try {
       const m = await window.beam.startMining({ address: form.address.value.trim(), worker: form.worker.value.trim(), useCpu: form.useCpu.checked, useGpu: form.useGpu.checked && !$('#use-gpu-row').hidden });
       $('#mine-msg').textContent = '';
       renderMining(m);
     } catch (err) { $('#mine-msg').textContent = ipcMsg(err); }
+    renderEngine();
   });
   $('#mine-stop').addEventListener('click', async () => { renderMining(await window.beam.stopMining()); $('#mine-msg').textContent = 'Stopped.'; });
   window.addEventListener('hashchange', () => { if (location.hash === '#mining') renderEngine(); });

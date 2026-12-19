@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.5
+- Engines look after themselves: Start downloads and SHA-256-verifies any missing engine, and after you have agreed to mine once, the app repairs a missing, quarantined or changed engine at launch by itself. The Download button only shows when something is actually missing.
+- If antivirus blocks a fresh engine install, the Windows Security exclusion prompt opens by itself, once (you still approve it).
+
 ## 0.3.4
 - Fixed: after clicking Apply on a BEAM Intelligence suggestion, Settings still showed the old value (the change was saved, the page just did not refresh).
 - BEAM Intelligence now replies in a fixed format where suggestions are a required field, drops suggestions that would not change anything, and asks once more when a settings question comes back without one. 8 of 8 test runs of the same thread question gave an Apply card.

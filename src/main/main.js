@@ -137,12 +137,30 @@ handle('device:info', () => ({ id: settings.device.id, name: settings.device.nam
 handle('app:openData', () => shell.openPath(dataDir));
 const hasNvidia = async () => (await getHardware()).hw.gpus.some(g => g.vendor === 'nvidia');
 handle('engine:status', async () => ({ ...(await engines.status()), cuda: (await hasNvidia()) ? await cudaEngine.status() : null, srb: (await hasNvidia()) ? await srbEngine.status() : null }));
-handle('engine:install', async () => {
-  const s = await engines.status();
-  if (s.state !== 'ready') await engines.install();
-  if (await hasNvidia() && (await cudaEngine.status()).state !== 'ready') await cudaEngine.install();
-  if (await hasNvidia() && (await srbEngine.status()).state !== 'ready') await srbEngine.install();
-});
+/**
+ * Downloads and SHA-256-verifies any engine that is missing, quarantined or changed. Runs by itself at launch
+ * (once the user has agreed to mine) and on Start, so nobody clicks "Download" again after the first time.
+ * If antivirus blocks a fresh install, the Defender exclusion prompt opens once by itself (the user still approves it).
+ */
+let ensuring = null;
+function ensureEngines(why) {
+  return ensuring ??= (async () => {
+    const list = [engines, ...(await hasNvidia() ? [cudaEngine, srbEngine] : [])];
+    for (const e of list) {
+      const s = await e.status();
+      if (s.state === 'ready') continue;
+      diag(`${s.name}: ${s.state}, downloading and verifying it (${why})`);
+      const after = await e.install().catch(err => { diag(`${s.name} install failed: ${err.message}`); return null; });
+      const asked = path.join(dataDir, 'defender-exclusion-asked');
+      if (after && ['blocked', 'removed'].includes(after.state) && !require('node:fs').existsSync(asked)) {
+        require('node:fs').writeFileSync(asked, new Date().toISOString());
+        engines.requestDefenderExclusion();
+        diag('antivirus blocked an engine: opened the Windows Security exclusion prompt');
+      }
+    }
+  })().finally(() => { ensuring = null; });
+}
+handle('engine:install', () => ensureEngines('the user clicked Download'));
 handle('engine:allowDefender', () => engines.requestDefenderExclusion());
 const hugePagesMarker = () => path.join(dataDir, 'huge-pages-granted');
 handle('engine:hugePages', () => hugePagesStatus(hugePagesMarker()));
@@ -217,6 +235,7 @@ handle('miner:start', async args => {
 });
 async function startMining({ address, worker, useCpu, useGpu }) {
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
+  await ensureEngines('Start');
   const eng = await engines.status();
   if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
   const cuda = useGpu ? await cudaEngine.status() : null;
@@ -373,6 +392,8 @@ app.whenReady().then(() => {
   engines = createEngines(runtimeDir());
   cudaEngine = createEngines(runtimeDir(), XMRIG_CUDA);
   srbEngine = createEngines(runtimeDir(), SRBMINER);
+  // Repair quietly in the background, but only for someone who already chose to mine (no surprise downloads on first run).
+  if (settings.mining.consented && !settings.mining.running) ensureEngines('launch check').catch(() => {});
   if (settings.mining.running && settings.mining.address) {
     const m = settings.mining;
     setTimeout(() => startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu })
