@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.4
+- Fixed: after clicking Apply on a BEAM Intelligence suggestion, Settings still showed the old value (the change was saved, the page just did not refresh).
+- BEAM Intelligence now replies in a fixed format where suggestions are a required field, drops suggestions that would not change anything, and asks once more when a settings question comes back without one. 8 of 8 test runs of the same thread question gave an Apply card.
+
 ## 0.3.3
 - BEAM Intelligence attaches an Apply button when it suggests a change, instead of only saying "you can change it here". When it can't, it says exactly where the setting is.
 - Applying a CPU threads or CPU/GPU on-off suggestion while mining restarts mining with it right away, so you can see the effect.

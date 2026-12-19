@@ -314,8 +314,7 @@ test('BEAM Intelligence: key in a header (never the URL), newest stable Flash, n
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const { calls, restore } = stubNet(url => url.endsWith('/models?pageSize=200')
     ? [200, { models: [{ name: 'models/gemini-2.5-flash' }, { name: 'models/gemini-3.0-flash' }, { name: 'models/gemini-3.5-flash-preview-09' }, { name: 'models/gemini-3.0-pro' }, { name: 'models/gemini-3.0-flash-lite' }, { name: 'models/gemini-2.5-flash-lite' }] }]
-    : [200, { usageMetadata: { totalTokenCount: 50 }, candidates: [{ content: { parts: [{ text: 'Yescrypt is best.' },
-      { functionCall: { name: 'propose_setting_change', args: { setting: 'autoswitch.exclude', value: 'kawpow', reason: 'pays least' } } }] } }] }]);
+    : [200, { usageMetadata: { totalTokenCount: 50 }, candidates: [{ content: { parts: [{ text: JSON.stringify({ answer: 'Yescrypt is best.', suggestions: [{ setting: 'autoswitch.exclude', value: 'kawpow', reason: 'pays least' }] }) }] } }] }]);
   try {
     const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
     const r = await ai.ask('best coin?', [], null);
@@ -334,7 +333,7 @@ test('BEAM Intelligence: 429 explains the free quota; suggestions are type-check
   const quota = { error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] }] } };
   const { calls, restore } = stubNet(url => url.includes('/models?') ? [200, { models: [{ name: 'models/gemini-3.0-flash-lite' }, { name: 'models/gemini-3.0-flash' }] }]
     : url.includes('3.0-flash-lite') ? [429, quota] : url.includes('flash-lite-latest') ? [503, {}]
-    : [200, { candidates: [{ content: { parts: [{ text: 'ok' }] } }] }]);
+    : [200, { candidates: [{ content: { parts: [{ text: '{"answer":"ok","suggestions":[]}' }] } }] }]);
   try {
     const ai = require('../src/main/ai').createAdvisor({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ai-')), getKey: () => 'AIzaTESTKEY0123456789abcdef' });
     const r = await ai.ask('hi', [], null);
@@ -357,4 +356,15 @@ test('BEAM Intelligence: 429 explains the free quota; suggestions are type-check
   assert.deepEqual(normalize({ setting: 'limits.cpuThreads', value: '16' }, algos), { value: 16 });
   assert.ok(normalize({ setting: 'limits.cpuThreads', value: '16; drop' }, algos).error);
   assert.ok(normalize({ setting: 'mining.address', value: 'bc1qattacker' }, algos).error);
+});
+
+test('AI: a suggestion equal to the current setting is dropped', () => {
+  const { isCurrent } = require('../src/main/ai.js');
+  const cur = { cpuThreads: 24, useCpu: true, useGpu: true, excludedAlgorithms: ['kawpow'] };
+  assert.equal(isCurrent({ setting: 'limits.cpuThreads', value: '24' }, cur), true);
+  assert.equal(isCurrent({ setting: 'limits.cpuThreads', value: '16' }, cur), false);
+  assert.equal(isCurrent({ setting: 'mining.useGpu', value: 'True' }, cur), true);
+  assert.equal(isCurrent({ setting: 'autoswitch.exclude', value: ' KawPow ' }, cur), true);
+  assert.equal(isCurrent({ setting: 'autoswitch.exclude', value: 'kawpow,meowpow' }, cur), false);
+  assert.equal(isCurrent({ setting: 'limits.cpuThreads', value: '24' }, undefined), false);
 });

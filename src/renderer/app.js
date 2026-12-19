@@ -378,7 +378,7 @@ function aiProposal(p) {
     el('div', { class: 'muted small', text: p.when }), el('div', { class: 'form-actions' }, apply, msg));
   apply.addEventListener('click', async () => {
     apply.disabled = true;
-    try { CONFIG = await window.beam.aiApply(p.id); msg.textContent = 'Applied'; renderProfit(); }
+    try { CONFIG = await window.beam.aiApply(p.id); fillSettings(); msg.textContent = 'Applied'; renderProfit(); }
     catch (err) { msg.textContent = ipcMsg(err); apply.disabled = false; }
   });
   $('#ai-log').append(box); box.scrollIntoView({ block: 'end' });
@@ -399,7 +399,7 @@ async function askAi(question) {
 function wireIntel() {
   $('#ai-form').addEventListener('submit', e => { e.preventDefault(); const q = e.target.elements.q.value; e.target.elements.q.value = ''; askAi(q); });
   $('#ai-quick').querySelectorAll('button').forEach(b => b.addEventListener('click', () => askAi(b.dataset.q)));
-  $('#profit-clear-exclude').addEventListener('click', async () => { CONFIG = await window.beam.setConfig({ 'autoswitch.exclude': null }); renderProfit(); });
+  $('#profit-clear-exclude').addEventListener('click', async () => { CONFIG = await window.beam.setConfig({ 'autoswitch.exclude': null }); fillSettings(); renderProfit(); });
 }
 
 function wireMining() {

@@ -3,7 +3,7 @@
 //
 // BEAM Intelligence: Gemini with the user's own API key. It reads a snapshot of this PC's mining
 // numbers only when the user allows it in Settings. It can't do anything itself: its one tool,
-// propose_setting_change, makes a suggestion the user applies with a click (validated in main.js).
+// its "suggestions" field, becomes a suggestion the user applies with a click (validated in main.js).
 // The key goes in a header, never in the URL, so it never shows up in the network log.
 
 const fs = require('node:fs');
@@ -23,26 +23,48 @@ zpool and unMineable both pay out at 0.00075 BTC.
 Rules:
 - Use only numbers from the snapshot. If something isn't there, say you don't have it. Never invent pay rates.
 - Be short and plain: lead with the answer, give sats/day and USD where it helps, no hype, no price predictions.
-- You can't run commands, start or stop mining, or move money. To suggest a change, call propose_setting_change;
-  nothing changes until the user clicks Apply. autoswitch.exclude takes comma-separated algorithm names from the
+- You can't run commands, start or stop mining, or move money. Reply as JSON: "answer" is what you say, "suggestions"
+  lists changes as Apply buttons; nothing changes until the user clicks Apply. autoswitch.exclude takes comma-separated algorithm names from the
   ranking tables and stops the auto-switch from picking them; an empty value clears it.
-- Whenever you suggest changing CPU threads, turning the CPU or GPU on or off, or skipping algorithms, you MUST call
-  propose_setting_change in the same reply, so the user gets an Apply button. Never write "you can change it here" without
-  that call. If they ask whether to try a different value, propose the value to try. Applying restarts mining with it.
+- If your answer recommends or offers to try a change to CPU threads, CPU or GPU on/off, or skipped algorithms, put it in
+  "suggestions" (for example a question about using 24 vs 16 threads gets a suggestion for the value worth trying).
+  Say "use the Apply button below" in the answer, never "change it here". Applying restarts mining with it.
 - For anything you can't propose, say where it is in the app: CPU threads: Settings > Resource limits > CPU mining threads.
   Gemini key and the stats-sharing toggle: Settings. Huge pages, auto-switch tables, Start/Stop: Mining page.
   Totals and excluded algorithms: Profitability page.
 - Never ask for or accept seed phrases, private keys, passwords or exchange logins.`;
 
-const TOOLS = [{ functionDeclarations: [{
-  name: 'propose_setting_change',
-  description: 'Suggest one BEAM Miner setting change. The user sees it with an Apply button; nothing changes until they click it.',
-  parameters: { type: 'OBJECT', properties: {
-    setting: { type: 'STRING', enum: PROPOSABLE },
-    value: { type: 'STRING', description: 'limits.cpuThreads: a whole number. mining.useCpu / mining.useGpu: true or false. autoswitch.exclude: comma-separated algorithm names, or empty to clear.' },
-    reason: { type: 'STRING', description: 'One sentence, with the numbers behind it.' },
-  }, required: ['setting', 'value', 'reason'] },
-}] }];
+// Structured reply instead of an optional tool call: measured 2026-12-19, Flash-Lite skipped the tool call about
+// 1 time in 3 while still saying "you can apply it here". A required "suggestions" field is filled every time.
+const REPLY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    answer: { type: 'STRING', description: 'What you say to the user.' },
+    suggestions: { type: 'ARRAY', description: 'Every change your answer recommends or offers to try. Each becomes an Apply button. Empty only if you recommend no change.',
+      items: { type: 'OBJECT', properties: {
+        setting: { type: 'STRING', enum: PROPOSABLE },
+        value: { type: 'STRING', description: 'limits.cpuThreads: a whole number. mining.useCpu / mining.useGpu: true or false. autoswitch.exclude: comma-separated algorithm names, or empty to clear.' },
+        reason: { type: 'STRING', description: 'One sentence, with the numbers behind it.' },
+      }, required: ['setting', 'value', 'reason'] } },
+  },
+  required: ['answer', 'suggestions'],
+};
+
+const SETTINGS_Q = /\bthreads?\b|\bcpu\b|\bgpu\b|exclude|skip|algorithm|algo\b/i;
+const INSIST = '\n\n(This is about a setting. Include at least one suggestion with a value different from the current one: the value you would have them try, even if the current one is fine.)';
+
+/** True when a suggestion would leave the setting as it already is. */
+function isCurrent(x, cur) {
+  if (!cur) return false;
+  if (x.setting === 'limits.cpuThreads') return cur.cpuThreads != null && Number(x.value) === Number(cur.cpuThreads);
+  if (x.setting === 'mining.useCpu') return String(cur.useCpu) === x.value.trim().toLowerCase();
+  if (x.setting === 'mining.useGpu') return String(cur.useGpu) === x.value.trim().toLowerCase();
+  if (x.setting === 'autoswitch.exclude') {
+    const set = v => [...new Set(String(v).split(',').map(a => a.trim().toLowerCase()).filter(Boolean))].sort().join(',');
+    return set(x.value) === set((cur.excludedAlgorithms || []).join(','));
+  }
+  return false;
+}
 
 /** Gemini's string value -> the typed setting value, or { error }. Final range checks happen in config.applyPatch. */
 function normalize({ setting, value }, knownAlgos) {
@@ -114,7 +136,7 @@ function createAdvisor({ dataDir, getKey }) {
    * history: [{ role: 'user'|'model', text }] (earlier turns), snapshot: object or null (no consent).
    * Resolves { text, proposals: [{ setting, value, reason }], model }.
    */
-  async function ask(question, history, snapshot) {
+  async function ask(question, history, snapshot, insist = false) {
     const key = getKey();
     if (!key) throw new Error('Add your Gemini API key in Settings first (free at aistudio.google.com).');
     const q = String(question || '').trim().slice(0, 2000);
@@ -127,9 +149,8 @@ function createAdvisor({ dataDir, getKey }) {
       : 'The user has NOT allowed sharing their mining stats, so you have no numbers from this PC. Answer generally and mention they can allow it in Settings > Privacy for advice about their own setup.';
     const body = {
       systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [...turns, { role: 'user', parts: [{ text: `${context}\n\nQuestion: ${q}` }] }],
-      tools: TOOLS,
-      generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
+      contents: [...turns, { role: 'user', parts: [{ text: `${context}\n\nQuestion: ${q}${insist ? INSIST : ''}` }] }],
+      generationConfig: { temperature: 0.3, maxOutputTokens: 2048, responseMimeType: 'application/json', responseSchema: REPLY_SCHEMA },
     };
     let last = 'Gemini is busy right now. Try again in a minute.';
     for (const m of await pickModels(key)) {
@@ -149,10 +170,18 @@ function createAdvisor({ dataDir, getKey }) {
       const r = await res.json();
       model = m;
       save(x => { x.requests += 1; x.tokens += Number(r.usageMetadata?.totalTokenCount) || 0; modelUse(x, m).used += 1; });
-      const parts = r.candidates?.[0]?.content?.parts || [];
-      const text = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
-      const proposals = parts.map(p => p.functionCall).filter(f => f?.name === 'propose_setting_change' && f.args)
-        .map(f => ({ setting: String(f.args.setting), value: String(f.args.value ?? ''), reason: String(f.args.reason ?? '') }));
+      const raw = (r.candidates?.[0]?.content?.parts || []).filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
+      let reply;
+      try { reply = JSON.parse(raw); } catch { reply = { answer: raw, suggestions: [] }; } // shown as plain text if it isn't JSON
+      const text = String(reply.answer ?? '').trim();
+      const proposals = (Array.isArray(reply.suggestions) ? reply.suggestions : []).filter(x => x && x.setting)
+        .map(x => ({ setting: String(x.setting), value: String(x.value ?? ''), reason: String(x.reason ?? '') }))
+        .filter(x => !isCurrent(x, snapshot?.settings)); // a button that changes nothing is no button
+      // Measured 2026-12-19: about 1 in 6 settings questions came back with no usable suggestion. One more ~1 s try.
+      if (!proposals.length && !insist && SETTINGS_Q.test(q)) {
+        const again = await ask(question, history, snapshot, true).catch(() => null);
+        if (again?.proposals.length) return again;
+      }
       if (!text && !proposals.length) throw new Error(r.candidates?.[0]?.finishReason === 'SAFETY' ? 'Gemini declined to answer that.' : 'Gemini sent an empty answer. Try asking again.');
       return { text, proposals, model: m };
     }
@@ -170,4 +199,4 @@ function createAdvisor({ dataDir, getKey }) {
   return { ask, usage, status, model: () => model };
 }
 
-module.exports = { createAdvisor, normalize, PROPOSABLE, SYSTEM };
+module.exports = { createAdvisor, normalize, isCurrent, PROPOSABLE, SYSTEM };
