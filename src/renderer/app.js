@@ -22,6 +22,7 @@ const ICON = {
   dashboard: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
   mining: 'M14 4l6 6-3 3-6-6zM11 7L3 15v6h6l8-8',
   profit: 'M3 20h18M6 16v-5M11 16V8M16 16v-3M21 4l-6 6-4-3-8 7',
+  account: 'M2 5h12v9H2zM10 17h10v-9h-3M6 14v3M4 17h5',
   intel: 'M12 3a6 6 0 0 0-3 11v3h6v-3a6 6 0 0 0-3-11zM9 21h6',
   hardware: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
   wallets: 'M3 7h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3zM3 7l12-4v4M16 13h2',
@@ -34,7 +35,7 @@ const PLANNED = {
 };
 
 const NAV = [
-  ['Overview', [['dashboard', 'Dashboard'], ['mining', 'Mining'], ['profit', 'Profitability'], ['intel', 'Intelligence']]],
+  ['Overview', [['dashboard', 'Dashboard'], ['mining', 'Mining'], ['profit', 'Profitability'], ['intel', 'Intelligence'], ['account', 'Account']]],
   ['Machine', [['hardware', 'Hardware'], ['analytics', 'Analytics']]],
   ['Trust', [['transparency', 'Transparency'], ['settings', 'Settings']]],
 ];
@@ -77,9 +78,10 @@ function showPage() {
   } else {
     ($(`#page-${id}`) ?? $('#page-dashboard')).hidden = false;
     if (id === 'transparency') renderNetwork();
-    if (id === 'profit') renderProfit();
+    if (id === 'profit') { renderProfit(); refreshAccount().then(renderProfit); }
     if (id === 'intel') renderAiStatus();
     if (id === 'analytics') renderAnalytics();
+    if (id === 'account') renderAccount();
   }
 }
 
@@ -316,6 +318,86 @@ async function refreshEarnings() {
 }
 
 // ---------- Profitability ----------
+// ---------- Account (multi-PC) ----------
+let LAST_ACCOUNT = null;
+const ago = t => { if (!t) return '—'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+
+/** Devices on the user's other PCs: home-network PCs first (their own numbers), then PCs only the pools report. */
+function otherPcDevices() {
+  const a = LAST_ACCOUNT;
+  if (!a?.joined) return [];
+  const out = [], workers = new Set([a.me.worker.toLowerCase()]);
+  for (const p of a.peers) {
+    if (p.record?.worker) workers.add(p.record.worker.toLowerCase());
+    if (!p.online) continue;
+    for (const d of ['cpu', 'gpu']) { const n = p.record?.now?.[d]; if (n) out.push({ pc: p.name, device: d, algo: n.algo, hs: n.hs, sats: n.sats, via: 'home' }); }
+  }
+  for (const w of a.pool?.workers ?? []) if (!workers.has(w.worker.toLowerCase())) out.push({ pc: w.worker, device: w.device, algo: w.algo, hs: w.hs, sats: w.sats, via: 'pool' });
+  return out;
+}
+
+async function refreshAccount() {
+  try { LAST_ACCOUNT = await window.beam.accountStatus(); } catch { /* keep the last one */ }
+  return LAST_ACCOUNT;
+}
+
+async function renderAccount() {
+  const a = await refreshAccount();
+  $('#acct-out').hidden = a.joined; $('#acct-in').hidden = !a.joined;
+  if (!a.joined) { if (a.address && !$('#acct-form').address.value) $('#acct-form').address.value = a.address; return; }
+  $('#acct-who').textContent = `Signed in as ${a.address.slice(0, 8)}…${a.address.slice(-6)}. This PC is "${a.me.name}", mining as worker "${a.me.worker}" (change the name in Settings).`;
+  const warn = [];
+  if (a.strangers) warn.push(`A PC on your network uses this address with a different password, so it can't sync. Sign in there again with the same password.`);
+  const names = [a.me.worker, ...a.peers.map(p => p.record?.worker).filter(Boolean)].map(w => w.toLowerCase());
+  if (new Set(names).size < names.length) warn.push('Two of your PCs use the same worker name, so the pools count them as one. Give each PC its own name in Settings.');
+  if (!a.listening) warn.push('This PC is not listening for your other PCs yet. If Windows asked about network access, allow BEAM Miner on private networks.');
+  $('#acct-warn').hidden = !warn.length; $('#acct-warn').textContent = warn.join(' ');
+  const dev = n => (n ? `${n.algo ?? '—'} · ${fmtHr(n.hs)}` : 'off');
+  const pays = (...ns) => { const v = ns.reduce((t, n) => t + (n?.sats ?? 0), 0); return v ? `${Math.round(v)} sats/day` : '—'; };
+  const rows = [el('tr', {}, el('td', {}, el('span', { class: 'dot on' }), `${a.me.name} (this PC)`), el('td', { text: '—' }),
+    el('td', { text: dev(a.me.now.cpu) }), el('td', { text: dev(a.me.now.gpu) }), el('td', { text: pays(a.me.now.cpu, a.me.now.gpu) }), el('td', { text: 'now' }), el('td'))];
+  const known = new Set(names);
+  for (const p of a.peers) {
+    const n = p.online ? p.record?.now : null;
+    const rm = el('button', { class: 'btn', text: 'Remove' });
+    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here and it's ignored from now on. It can be let back in under Removed PCs.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
+    rows.push(el('tr', {}, el('td', {}, el('span', { class: `dot${p.online ? ' on' : ''}` }), p.name), el('td', { text: 'Home network (encrypted)' }),
+      el('td', { text: n ? dev(n.cpu) : 'offline' }), el('td', { text: n ? dev(n.gpu) : 'offline' }), el('td', { text: n ? pays(n.cpu, n.gpu) : '—' }),
+      el('td', { text: p.online ? 'now' : ago(p.seen) }), el('td', {}, rm)));
+  }
+  const poolOnly = {};
+  for (const w of a.pool?.workers ?? []) if (!known.has(w.worker.toLowerCase())) (poolOnly[w.worker] ??= {})[w.device] = w;
+  for (const [w, d] of Object.entries(poolOnly)) {
+    rows.push(el('tr', {}, el('td', {}, el('span', { class: 'dot on' }), w), el('td', { text: 'Pool report only' }),
+      el('td', { text: d.cpu ? `${d.cpu.algo} · ${fmtHr(d.cpu.hs)}` : '—' }), el('td', { text: d.gpu ? `${d.gpu.algo} · ${fmtHr(d.gpu.hs)}` : '—' }),
+      el('td', { text: pays(d.cpu, d.gpu) }), el('td', { text: ago(a.pool.at) }), el('td')));
+  }
+  $('#acct-pcs').replaceChildren(...rows);
+  $('#acct-pool-note').textContent = `"Pool report only" means the pools see that worker mining to your address but it isn't on this PC's network (or isn't signed in), so there are no temperatures or history for it. Pool speeds are estimates from shares and jump around.${a.pool?.errors?.length ? ` Couldn't reach: ${a.pool.errors.join('; ')}.` : ''}`;
+  $('#acct-blocked-card').hidden = !a.blocked.length;
+  $('#acct-blocked').replaceChildren(...a.blocked.map(id => { const b = el('button', { class: 'btn', text: 'Let back in' }); b.addEventListener('click', async () => { await window.beam.accountUnblock(id); renderAccount(); }); return el('li', {}, `${id.slice(0, 8)}… `, b); }));
+}
+
+function wireAccount() {
+  $('#acct-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const f = ev.target;
+    if (f.password.value !== f.confirm.value) { $('#acct-msg').textContent = "The passwords don't match."; return; }
+    $('#acct-msg').textContent = 'Signing in…';
+    try { await window.beam.accountJoin(f.address.value.trim(), f.password.value); f.password.value = f.confirm.value = ''; $('#acct-msg').textContent = ''; renderAccount(); }
+    catch (err) { $('#acct-msg').textContent = ipcMsg(err); }
+  });
+  $('#acct-leave').addEventListener('click', async () => {
+    if (!confirm('Sign out on this PC? Synced history from your other PCs is deleted here. Your earnings and this PC\'s own history are kept.')) return;
+    await window.beam.accountLeave(); renderAccount();
+  });
+  setInterval(async () => {
+    if (!$('#page-account').hidden) renderAccount();
+    else if (!$('#page-profit').hidden) { await refreshAccount(); renderProfit(); }
+  }, 60 * 1000);
+  refreshAccount();
+}
+
 // ---------- Analytics ----------
 // Colors validated for colorblind separation and contrast on the panel (dataviz validator, dark surface #0d0d13).
 const AN_COLOR = { cpu: '#d28e05', gpu: '#338ced', total: '#c7cdd6' };
@@ -339,15 +421,23 @@ function bucketize(samples, from, to, pick) {
 /** Single-axis line chart with a hover crosshair. series: [{ name, color, points: [{t, y, note}] }]. */
 function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
   host.replaceChildren();
+  if (series.length > 1) series = series.filter(s => s.points.some(p => p.y != null)); // a PC with nothing to show isn't a line
+  if (!series.length) series = [{ name: '', color: AN_COLOR.total, points: [] }];
   const all = series.flatMap(s => s.points.map(p => p.y)).filter(v => v != null);
   if (!all.length) { host.append(el('div', { class: 'an-none', text: 'Nothing recorded in this range yet.' })); return; }
-  const W = Math.max(320, host.clientWidth || 720), H = host.clientHeight || 180, L = 64, R = series.length > 1 ? 44 : 12, T = 10, B = 22;
+  const W = Math.max(320, host.clientWidth || 720), H = host.clientHeight || 180, L = 64, T = 10, B = 22;
+  // Name lines at their right end only when there are two and the ends sit apart; otherwise the legend names them.
+  const ends = series.map(s => [...s.points].reverse().find(p => p.y != null));
+  let R = 12;
   let lo = zero ? 0 : Math.min(...all), hi = Math.max(...all);
   if (hi === lo) { hi = hi ? hi * 1.2 : 1; lo = zero ? 0 : lo * 0.8; }
   // Round axis steps (1, 2, 2.5, 5 x 10^n) so the labels read 0 / 200 / 400 / 600, not 198 / 396 / 594.
   const raw = (hi - lo) / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => k >= raw);
   lo = Math.floor(lo / step) * step; hi = lo + step * Math.ceil((hi - lo) / step - 1e-9); if (hi - lo < step * 3) hi = lo + step * 3;
-  const x = t => L + (t - from) / (to - from) * (W - L - R), y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const yOf = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const endLabels = series.length === 2 && ends.every(Boolean) && Math.abs(yOf(ends[0].y) - yOf(ends[1].y)) >= 14 && series.every(s => s.name.length <= 6);
+  if (endLabels) R = 44;
+  const x = t => L + (t - from) / (to - from) * (W - L - R), y = yOf;
   const ns = 'http://www.w3.org/2000/svg', mk = (tag, a) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': series.map(s => s.name).join(' and ') + ' over time' });
   for (let v = lo; v <= hi + step / 2; v += step) {
@@ -364,8 +454,8 @@ function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
     let d = '', pen = false;
     for (const p of s.points) { if (p.y == null) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.y).toFixed(1)}`; pen = true; }
     svg.append(mk('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-    const last = [...s.points].reverse().find(p => p.y != null);
-    if (series.length > 1 && last) { const lab = mk('text', { class: 'lab', x: x(last.t) + 6, y: y(last.y) + 4 }); lab.textContent = s.name; svg.append(lab); }
+    const last = ends[series.indexOf(s)];
+    if (endLabels && last) { const lab = mk('text', { class: 'lab', x: x(last.t) + 6, y: y(last.y) + 4 }); lab.textContent = s.name; svg.append(lab); }
   }
   const xh = mk('line', { class: 'xh', y1: T, y2: H - B, visibility: 'hidden' }); svg.append(xh);
   const dots = series.map(s => { const c = mk('circle', { r: 4, fill: s.color, stroke: '#0d0d13', 'stroke-width': 2, visibility: 'hidden' }); svg.append(c); return c; });
@@ -393,61 +483,103 @@ function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
 
 function legend(host, series) {
   host.parentElement.querySelector('.an-legend')?.remove();
+  series = series.filter(s => s.points.some(p => p.y != null));
+  if (series.length < 2) return;
   host.after(el('div', { class: 'an-legend' }, ...series.map(s => el('span', {}, el('span', { class: 'sw', style: `background:${s.color}` }), s.name))));
 }
 
+// One color per PC in "All PCs" view, in a fixed order (validated dark-surface categorical slots), never cycled.
+const PC_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+
+/** This PC, your home-network PCs (their own history) and PCs only the pools report (recorded by this PC). */
+function analyticsPcs(data) {
+  const pcs = [{ key: 'me', name: `${data.me.name} (this PC)`, samples: data.samples }];
+  const synced = new Set([data.me.worker.toLowerCase()]);
+  for (const p of data.peers) { pcs.push({ key: p.id, name: p.name, samples: p.samples }); if (p.worker) synced.add(p.worker.toLowerCase()); }
+  const pool = {};
+  for (const s of data.samples) for (const w of s.pool ?? []) {
+    if (synced.has(w.worker.toLowerCase())) continue;
+    const pc = pool[w.worker] ??= { key: `pool:${w.worker}`, name: `${w.worker} (pool report)`, byT: new Map() };
+    const row = pc.byT.get(s.t) ?? { t: s.t };
+    row[w.device] = { algo: w.algo, hs: w.hs, sats: w.sats };
+    pc.byT.set(s.t, row);
+  }
+  for (const pc of Object.values(pool)) pcs.push({ key: pc.key, name: pc.name, samples: [...pc.byT.values()] });
+  return pcs.slice(0, PC_COLORS.length).map((p, i) => ({ ...p, color: PC_COLORS[i] }));
+}
+
 async function renderAnalytics() {
-  const { now, from, samples, everyMin } = await window.beam.history(AN_HOURS);
-  const hours = AN_HOURS;
-  $('#an-empty').hidden = samples.length > 0;
-  const mining = samples.filter(s => s.cpu || s.gpu);
-  const upH = mining.length * everyMin / 60;
+  const data = await window.beam.history(AN_HOURS);
+  const { now, from, everyMin } = data;
+  const hours = AN_HOURS, to = now;
+  const pcs = analyticsPcs(data);
+  const multi = pcs.length > 1;
+  const pick = $('#an-pc');
+  const want = pick.value || 'all';
+  $('.an-pc').hidden = !multi;
+  pick.replaceChildren(el('option', { value: 'all', text: 'All PCs' }), ...pcs.map(p => el('option', { value: p.key, text: p.name })));
+  pick.value = multi && [...pick.options].some(o => o.value === want) ? want : multi ? 'all' : 'me';
+  const all = multi && pick.value === 'all';
+  const shown = all ? pcs : [pcs.find(p => p.key === pick.value) ?? pcs[0]];
+  const step = everyMin / 1440; // one sample's share of a day
+  const rate = s => (s.cpu?.sats ?? 0) + (s.gpu?.sats ?? 0);
+
+  $('#an-empty').hidden = shown.some(p => p.samples.length);
+  const mined = shown.flatMap(p => p.samples.filter(s => s.cpu || s.gpu));
+  const upH = mined.length * everyMin / 60;
   $('#an-up').textContent = `${upH >= 10 ? Math.round(upH) : upH.toFixed(1)} h`;
-  $('#an-up-sub').textContent = `${Math.round(100 * upH / hours)}% of the last ${hours >= 48 ? `${hours / 24} days` : `${hours} hours`}`;
-  const est = samples.reduce((t, s) => t + ((s.cpu?.sats ?? 0) + (s.gpu?.sats ?? 0)) * everyMin / 1440, 0);
-  $('#an-est').textContent = mining.length ? fmtSats(est) : '—';
+  $('#an-up-sub').textContent = all ? `added up across ${pcs.length} PCs` : `${Math.round(100 * upH / hours)}% of the last ${hours >= 48 ? `${hours / 24} days` : `${hours} hours`}`;
+  const est = mined.reduce((t, s) => t + rate(s) * step, 0);
+  $('#an-est').textContent = mined.length ? fmtSats(est) : '—';
   const usd = LAST_EARN?.usd;
-  $('#an-est-sub').textContent = mining.length && usd ? `≈ $${(est / 1e8 * usd).toFixed(2)} from the pay rate` : 'from the pay rate';
-  const lives = samples.filter(s => s.life != null);
+  $('#an-est-sub').textContent = mined.length && usd ? `≈ $${(est / 1e8 * usd).toFixed(2)} from the pay rate` : 'from the pay rate';
+  // Confirmed earnings belong to the address, so they're the same for every PC: always read from this PC's record.
+  const lives = data.samples.filter(s => s.life != null);
   const conf = lives.length > 1 ? lives.at(-1).life - lives[0].life : null;
   $('#an-conf').textContent = conf == null ? '—' : fmtSats(conf);
-  $('#an-conf-sub').textContent = conf == null ? 'needs two earnings checks in this range' : 'confirmed lags the estimate by a few hours';
-  const rates = mining.map(s => (s.cpu?.sats ?? 0) + (s.gpu?.sats ?? 0)).filter(v => v > 0);
-  $('#an-rate').textContent = rates.length ? Math.round(rates.reduce((a, b) => a + b, 0) / rates.length).toLocaleString() : '—';
+  $('#an-conf-sub').textContent = conf == null ? 'needs two earnings checks in this range' : multi ? 'all PCs together (the pools pay the address)' : 'confirmed lags the estimate by a few hours';
+  const payBuckets = shown.map(p => bucketize(p.samples, from, to, s => (s.cpu || s.gpu ? rate(s) : null)));
+  const totals = payBuckets[0].map((_, i) => payBuckets.reduce((t, b) => t + (b[i].y ?? 0), 0)).filter(v => v > 0);
+  $('#an-rate').textContent = totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) / totals.length).toLocaleString() : '—';
 
-  const to = now;
   const satsFmt = (v, axis) => (axis ? Math.round(v).toLocaleString() : `${Math.round(v).toLocaleString()} sats/day`);
-  const paySeries = [
-    { name: 'CPU', color: AN_COLOR.cpu, points: bucketize(samples, from, to, s => s.cpu?.sats != null ? { y: s.cpu.sats, note: s.cpu.algo } : null) },
-    { name: 'GPU', color: AN_COLOR.gpu, points: bucketize(samples, from, to, s => s.gpu?.sats != null ? { y: s.gpu.sats, note: s.gpu.algo } : null) },
-  ];
+  const paySeries = all
+    ? pcs.map((p, i) => ({ name: p.name, color: p.color, points: payBuckets[i] }))
+    : ['cpu', 'gpu'].map(d => ({ name: d.toUpperCase(), color: AN_COLOR[d], points: bucketize(shown[0].samples, from, to, s => s[d]?.sats != null ? { y: s[d].sats, note: s[d].algo } : null) }));
+  $('#an-pay-note').textContent = all ? 'What each PC was earning (CPU + GPU), in sats/day after fees.' : 'What each device was earning, in sats/day after fees, at the speed it actually reached.';
   lineChart($('#an-pay'), { series: paySeries, from, to, fmt: satsFmt, hours });
   legend($('#an-pay'), paySeries);
-  lineChart($('#an-life'), { series: [{ name: 'Confirmed', color: AN_COLOR.total, points: bucketize(samples, from, to, s => s.life) }],
+  lineChart($('#an-life'), { series: [{ name: 'Confirmed', color: AN_COLOR.total, points: bucketize(data.samples, from, to, s => s.life) }],
     from, to, fmt: (v, axis) => (axis ? Math.round(v).toLocaleString() : fmtSats(v)), hours, zero: false });
-  // Speed as % of that algorithm's usual (median) speed in this range: algorithms differ by up to 1000x in H/s.
+
+  // Speed as % of that algorithm's usual (median) speed on that PC: algorithms differ by up to 1000x in H/s.
   const median = a => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
   for (const d of ['cpu', 'gpu']) {
-    const byAlgo = {};
-    for (const s of samples) if (s[d]?.hs) (byAlgo[s[d].algo] ??= []).push(s[d].hs);
-    const usual = Object.fromEntries(Object.entries(byAlgo).map(([a, v]) => [a, median(v)]));
-    lineChart($(`#an-${d}`), { series: [{ name: d.toUpperCase(), color: AN_COLOR[d],
-      points: bucketize(samples, from, to, s => s[d]?.hs ? { y: 100 * s[d].hs / usual[s[d].algo], note: `${fmtHr(s[d].hs)} on ${s[d].algo}` } : null) }],
-      from, to, fmt: (v, axis) => `${Math.round(v)}%`, hours });
+    const series = shown.map(p => {
+      const byAlgo = {};
+      for (const s of p.samples) if (s[d]?.hs) (byAlgo[s[d].algo] ??= []).push(s[d].hs);
+      const usual = Object.fromEntries(Object.entries(byAlgo).map(([a, v]) => [a, median(v)]));
+      return { name: all ? p.name : d.toUpperCase(), color: all ? p.color : AN_COLOR[d],
+        points: bucketize(p.samples, from, to, s => s[d]?.hs ? { y: 100 * s[d].hs / usual[s[d].algo], note: `${fmtHr(s[d].hs)} on ${s[d].algo}` } : null) };
+    });
+    lineChart($(`#an-${d}`), { series, from, to, fmt: v => `${Math.round(v)}%`, hours });
+    legend($(`#an-${d}`), all ? series : []);
   }
-  lineChart($('#an-temp'), { series: [{ name: 'GPU', color: AN_COLOR.gpu, points: bucketize(samples, from, to, s => s.gpu?.tempC != null ? { y: s.gpu.tempC, note: s.gpu.w != null ? `${s.gpu.w} W` : null } : null) }],
-    from, to, fmt: (v, axis) => `${Math.round(v)} °C`, hours, zero: false });
+  const temps = shown.filter(p => p.samples.some(s => s.gpu?.tempC != null)).map(p => ({ name: all ? p.name : 'GPU', color: all ? p.color : AN_COLOR.gpu,
+    points: bucketize(p.samples, from, to, s => s.gpu?.tempC != null ? { y: s.gpu.tempC, note: s.gpu.w != null ? `${s.gpu.w} W` : null } : null) }));
+  lineChart($('#an-temp'), { series: temps.length ? temps : [{ name: 'GPU', color: AN_COLOR.gpu, points: [] }], from, to, fmt: v => `${Math.round(v)} °C`, hours, zero: false });
+  legend($('#an-temp'), all ? temps : []);
 
   const groups = {};
-  for (const s of samples) for (const d of ['cpu', 'gpu']) {
+  for (const p of shown) for (const s of p.samples) for (const d of ['cpu', 'gpu']) {
     if (!s[d]) continue;
-    const g = groups[`${d}|${s[d].algo}`] ??= { d, algo: s[d].algo ?? 'unknown', n: 0, hs: [], sats: [] };
+    const g = groups[`${p.key}|${d}|${s[d].algo}`] ??= { pc: p.name, d, algo: s[d].algo ?? 'unknown', n: 0, hs: [], sats: [] };
     g.n++; if (s[d].hs) g.hs.push(s[d].hs); if (s[d].sats != null) g.sats.push(s[d].sats);
   }
   const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-  const rows = Object.values(groups).sort((a, b) => a.d.localeCompare(b.d) || b.n - a.n);
+  const rows = Object.values(groups).sort((a, b) => a.pc.localeCompare(b.pc) || a.d.localeCompare(b.d) || b.n - a.n);
   $('#an-algos').replaceChildren(...(rows.length ? rows.map(g => el('tr', {},
-    el('td', { text: g.d.toUpperCase() }), el('td', { text: g.algo }), el('td', { text: fmtDur(g.n * everyMin * 60) }),
+    el('td', { text: all ? `${g.pc} · ${g.d.toUpperCase()}` : g.d.toUpperCase() }), el('td', { text: g.algo }), el('td', { text: fmtDur(g.n * everyMin * 60) }),
     el('td', { text: fmtHr(avg(g.hs)) }), el('td', { text: avg(g.sats) == null ? '—' : `${Math.round(avg(g.sats)).toLocaleString()} sats/day` })))
     : [el('tr', {}, el('td', { colspan: 5, class: 'muted', text: 'Nothing mined in this range yet.' }))]));
 }
@@ -458,6 +590,7 @@ function wireAnalytics() {
     document.querySelectorAll('.an-r').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
     renderAnalytics();
   }));
+  $('#an-pc').addEventListener('change', renderAnalytics);
   setInterval(() => { if (!$('#page-analytics').hidden) renderAnalytics(); }, 5 * 60 * 1000);
   window.addEventListener('resize', () => { if (!$('#page-analytics').hidden) renderAnalytics(); });
 }
@@ -465,22 +598,27 @@ function wireAnalytics() {
 function renderProfit() {
   const usd = LAST_EARN?.usd;
   const rows = ['cpu', 'gpu'].map(d => [d, LAST_PLANS[d]]).filter(([, p]) => p);
+  const others = otherPcDevices();
+  const multi = others.length > 0;
   let total = 0;
+  const line = (who, algo, hs, sats) => el('tr', {}, ...[el('td', { text: who }), el('td', { text: algo ?? '—' }),
+    el('td', { text: hs ? fmtHr(hs) : '—' }), el('td', { text: sats == null ? '—' : `${Math.round(sats)} sats/day` }),
+    el('td', { text: usd && sats != null ? `$${(sats / 1e8 * usd).toFixed(2)}/day` : '—' })]);
   $('#profit-table').replaceChildren(...rows.map(([d, p]) => {
     const r = p.ranking.find(x => x.algo === p.algo);
     const btc = r?.btcPerDay ?? 0; total += btc;
-    return el('tr', {}, ...[el('td', { text: d.toUpperCase() }), el('td', { text: p.algo + (p.calibrating ? ' (measuring)' : '') }),
-      el('td', { text: r ? fmtHr(r.hashrate) : '—' }), el('td', { text: `${(btc * 1e8).toFixed(0)} sats/day` }),
-      el('td', { text: usd ? `$${(btc * usd).toFixed(2)}/day` : '—' })]);
-  }));
-  $('#profit-empty').hidden = rows.length > 0;
-  $('#profit-totals').hidden = !rows.length;
+    return line(multi ? `This PC · ${d.toUpperCase()}` : d.toUpperCase(), p.algo + (p.calibrating ? ' (measuring)' : ''), r?.hashrate, btc * 1e8);
+  }), ...others.map(o => { total += (o.sats ?? 0) / 1e8; return line(`${o.pc} · ${o.device.toUpperCase()}`, o.algo, o.hs, o.sats); }));
+  $('#profit-empty').hidden = rows.length + others.length > 0;
+  $('#profit-totals').hidden = !rows.length && !others.length;
+  $('#pt-day-label').textContent = multi ? `Total per day, ${new Set(['me', ...others.map(o => o.pc)]).size} PCs` : 'Total per day';
   $('#pt-day').textContent = `${(total * 1e8).toFixed(0)} sats`;
   $('#pt-day-sub').textContent = usd ? `≈ $${(total * usd).toFixed(2)} per day` : 'per day';
   $('#pt-month').textContent = usd ? `$${(total * usd * 30).toFixed(2)}` : `${(total * 30 * 1e8).toFixed(0)} sats`;
   $('#pt-month-sub').textContent = `${(total * 30 * 1e8).toFixed(0)} sats over 30 days`;
   const zp = LAST_EARN?.sources?.find(x => x.name === 'zpool');
-  const zRate = rows.filter(([d, p]) => !(d === 'cpu' && p.algo === 'randomx')).reduce((t, [, p]) => t + (p.ranking.find(x => x.algo === p.algo)?.btcPerDay ?? 0), 0);
+  const zRate = rows.filter(([d, p]) => !(d === 'cpu' && p.algo === 'randomx')).reduce((t, [, p]) => t + (p.ranking.find(x => x.algo === p.algo)?.btcPerDay ?? 0), 0)
+    + others.filter(o => o.algo !== 'randomx').reduce((t, o) => t + (o.sats ?? 0) / 1e8, 0);
   const days = zp && zRate > 0 ? Math.max(0, (zp.threshold - zp.pending) / zRate) : null;
   $('#pt-payout').textContent = days == null ? '—' : days < 1 ? 'Today' : `~${Math.ceil(days)} days`;
   $('#pt-payout-sub').textContent = zp ? `zpool pays at ${zp.threshold} BTC; ${(100 * zp.pending / zp.threshold).toFixed(1)}% there` : 'Refresh earnings on the Mining page';
@@ -705,6 +843,7 @@ async function boot() {
   wireMining();
   wireIntel();
   wireAnalytics();
+  wireAccount();
 
   try {
     renderHardware(await window.beam.hardware());

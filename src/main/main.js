@@ -30,6 +30,13 @@ const dataDir = app.getPath('userData');
 const { createHistory } = require('./history');
 const history = createHistory(path.join(dataDir, 'history.jsonl'));
 let lastTelemetry = null;
+const { createAccount } = require('./account');
+const { poolWorkers } = require('./workers');
+let account = null, lastPool = null;
+const cleanWorker = w => String(w || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+/** Each PC needs its own worker name, or the pools lump two PCs together: default to this PC's name. */
+const ownWorker = () => cleanWorker(settings.mining.worker) || cleanWorker(settings.device.name) || cleanWorker(os.hostname()) || 'beam';
+const deviceName = () => settings.device.name || os.hostname();
 const earnings = createEarnings(dataDir, address => require('./miner').coinFor(address));
 const configFile = path.join(dataDir, 'settings.json');
 let settings;
@@ -189,6 +196,11 @@ async function aiSnapshot() {
     hardware: { cpu: hw.cpu.brand, cpuThreads: hw.cpu.threads, ramGB: Math.round(hw.memory.total / 2 ** 30), gpus: hw.gpus.map(g => g.model ?? g.name ?? 'GPU') },
     settings: { cpuThreads: settings.limits.cpuThreads, useCpu: settings.mining.useCpu, useGpu: settings.mining.useGpu, excludedAlgorithms: [...excluded()] },
     hugePages: hugePagesStatus(hugePagesMarker()),
+    // Other PCs in the user's BEAM account (names and what they mine; never addresses or keys).
+    otherPCs: account?.status().joined ? [
+      ...account.status().peers.map(p => ({ name: p.name, online: p.online, mining: p.record?.now ?? null, hardware: p.record?.hardware ?? null, source: 'home network' })),
+      ...(lastPool?.workers ?? []).filter(w => w.worker.toLowerCase() !== ownWorker().toLowerCase()).map(w => ({ worker: w.worker, device: w.device, algo: w.algo, hashrate: w.hs, satsPerDay: w.sats, source: 'pool report' })),
+    ] : 'no BEAM account on this PC',
   };
 }
 /** Turns a Gemini suggestion into a validated settings patch, or explains why it can't be applied. */
@@ -238,6 +250,7 @@ handle('miner:start', async args => {
 });
 async function startMining({ address, worker, useCpu, useGpu }) {
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
+  worker = cleanWorker(worker) || ownWorker();
   await ensureEngines('Start');
   const eng = await engines.status();
   if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
@@ -369,8 +382,53 @@ function historySample() {
 }
 handle('history:get', hours => {
   const h = Math.min(24 * 90, Math.max(1, Number(hours) || 24));
-  return { now: Date.now(), from: Date.now() - h * 3600e3, samples: history.read(Date.now() - h * 3600e3), everyMin: 5 };
+  const from = Date.now() - h * 3600e3;
+  const peers = account?.status().joined ? account.status().peers.map(p => ({ id: p.id, name: p.name, worker: p.record?.worker ?? null, samples: account.peerHistory(p.id, from) })) : [];
+  return { now: Date.now(), from, samples: history.read(from), everyMin: 5, me: { id: settings.device.id, name: deviceName(), worker: ownWorker() }, peers };
 });
+
+/** What this PC tells the other PCs in its account (sealed with the account key). Never the address or any key. */
+function accountRecord() {
+  const s = historySample();
+  const hw = hwCache?.hw;
+  return { id: settings.device.id, name: deviceName(), worker: ownWorker(), version: VERSION, updated: Date.now(), now: { cpu: s.cpu, gpu: s.gpu },
+    hardware: hw ? { cpu: hw.cpu.brand, cpuThreads: hw.cpu.threads, gpus: hw.gpus.map(g => g.model ?? g.name ?? 'GPU') } : null };
+}
+
+/** Pay estimate for a PC the pools report but that isn't syncing with this one. */
+async function poolPay(workers) {
+  const status = {};
+  try { Object.assign(status, await payTable('cpu')); } catch { return workers; }
+  return workers.map(w => {
+    const key = Object.keys(ALGOS[w.device]).find(a => a.toLowerCase() === w.algo.toLowerCase());
+    const r = key ? rank(status, { [key]: w.hs }, { [key]: ALGOS[w.device][key] })[0] : null;
+    return { ...w, sats: r ? Math.round(r.btcPerDay * 1e8) : null };
+  });
+}
+async function refreshPool() {
+  const address = settings.mining.address;
+  if (!account?.status().joined || coinFor(address || '') !== 'BTC') return lastPool;
+  const r = await poolWorkers(address);
+  lastPool = { ...r, workers: await poolPay(r.workers) };
+  return lastPool;
+}
+
+handle('account:status', async () => {
+  const s = account.status();
+  if (s.joined && (!lastPool || Date.now() - lastPool.at > 4 * 60 * 1000)) await refreshPool().catch(err => diag(`pool workers: ${err.message}`));
+  return { ...s, me: accountRecord(), pool: s.joined ? lastPool : null, address: s.address ?? settings.mining.address ?? null };
+});
+handle('account:join', async ({ address, password } = {}) => {
+  address = String(address || '').trim();
+  if (coinFor(address) !== 'BTC') throw new Error('Use the BTC receiving address you mine to (the same one on every PC).');
+  const s = account.join(address, password);
+  diag('account: joined on this PC');
+  refreshPool().catch(() => {});
+  return s;
+});
+handle('account:leave', () => { account.leave(); lastPool = null; diag('account: left on this PC'); return account.status(); });
+handle('account:block', id => { account.block(String(id)); return account.status(); });
+handle('account:unblock', id => { account.unblock(String(id)); return account.status(); });
 
 /** Every minute per device mining for BTC: record its hashrate, and re-plan when a check is due. */
 async function autoTick(device) {
@@ -413,6 +471,8 @@ app.whenReady().then(() => {
   }
   secrets = createStore(path.join(dataDir, 'secrets.json'), safeStorage);
   advisor = createAdvisor({ dataDir, getKey: () => secrets.get('gemini') });
+  account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(since), diag });
+  account.start();
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
@@ -428,7 +488,15 @@ app.whenReady().then(() => {
       .catch(err => diag(`resume failed: ${err.message}`)), 3000);
   }
   setInterval(() => { autoTick('cpu'); autoTick('gpu'); }, 60 * 1000);
-  setInterval(() => { try { history.append(historySample()); } catch (err) { diag(`history write failed: ${err.message}`); } }, 5 * 60 * 1000);
+  setInterval(async () => {
+    try {
+      const s = historySample();
+      const pool = await refreshPool().catch(() => null);
+      if (pool) s.pool = pool.workers.filter(w => w.worker.toLowerCase() !== ownWorker().toLowerCase()).map(({ worker, device, algo, hs, sats }) => ({ worker, device, algo, hs: Math.round(hs), sats }));
+      history.append(s);
+    } catch (err) { diag(`history write failed: ${err.message}`); }
+    account?.pushAll();
+  }, 5 * 60 * 1000);
   // RandomX is ~50% faster once huge pages work, so a speed measured without them is stale: measure it again.
   try {
     const marker = path.join(dataDir, 'randomx-measured-with-huge-pages');
@@ -495,6 +563,6 @@ function showTray(announce) {
   if (announce) tray.displayBalloon?.({ title: 'BEAM Miner is still mining', content: 'It keeps mining here in the tray. Right-click this icon to stop.' });
 }
 
-app.on('will-quit', () => { stopAll(); if (updater?.installOnQuit()) diag('installing update on close'); diag('quit'); });
+app.on('will-quit', () => { account?.stop(); stopAll(); if (updater?.installOnQuit()) diag('installing update on close'); diag('quit'); });
 app.on('render-process-gone', (_e, _w, d) => diag(`window process gone: ${d.reason} (${d.exitCode})`));
 app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') diag(`${d.type} process gone: ${d.reason} (${d.exitCode})`); });

@@ -139,7 +139,14 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .hp-row p { margin: 0; }
 #earn-card { margin: 12px 0; }
 #earn-card .stat { padding: 6px 0; }
-.an-range { display: flex; gap: 8px; margin-bottom: 16px; }
+.an-range { display: flex; gap: 8px; margin-bottom: 16px; align-items: center; }
+.an-pc { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.an-pc select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 7px; padding: 7px 10px; font: inherit; }
+#page-account .card { margin-bottom: 16px; }
+.acct-facts { margin: 16px 0 0; padding-left: 18px; line-height: 1.6; }
+.warn-v { color: var(--warn); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--dim); }
+.dot.on { background: var(--ok); }
 .an-r[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-soft); }
 #page-analytics .card { margin-bottom: 16px; }
 .an-chart { position: relative; height: 180px; }

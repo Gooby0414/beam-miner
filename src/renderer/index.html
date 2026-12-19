@@ -188,7 +188,7 @@
           </div>
           <div class="card">
             <h3>This PC</h3>
-            <p class="muted small">Each BEAM Miner install runs on its own. The name below will identify this PC when multi-device monitoring arrives. Nothing is shared today.</p>
+            <p class="muted small">The name your other PCs show for this one on the Account page. Leave it empty to use the Windows PC name.</p>
             <form id="device-form" class="form">
               <label>Device name <input type="text" name="device.name" maxlength="64" spellcheck="false"></label>
               <div class="form-actions"><button class="btn primary" type="submit">Save name</button><span class="form-msg" id="device-msg"></span></div>
@@ -268,11 +268,11 @@
       <!-- PLANNED (filled from app.js) -->
       <section id="page-profit" class="page" hidden>
         <div class="card">
-          <h3>What your PC earns right now</h3>
+          <h3>What you earn right now</h3>
           <p class="muted small" id="profit-empty">Start mining with a BTC address on the Mining page. The auto-switch fills this in within a minute.</p>
           <table class="plan-table"><thead><tr><th>Device</th><th>Mining</th><th>Speed</th><th>Pays (after fees)</th><th>In USD</th></tr></thead><tbody id="profit-table"></tbody></table>
           <div class="grid g3" id="profit-totals" hidden>
-            <div class="card stat"><div class="sub">Total per day</div><div class="value" id="pt-day">—</div><div class="sub" id="pt-day-sub"></div></div>
+            <div class="card stat"><div class="sub" id="pt-day-label">Total per day</div><div class="value" id="pt-day">—</div><div class="sub" id="pt-day-sub"></div></div>
             <div class="card stat"><div class="sub">Per month (30 days)</div><div class="value" id="pt-month">—</div><div class="sub" id="pt-month-sub"></div></div>
             <div class="card stat"><div class="sub">Next payout at this rate</div><div class="value" id="pt-payout">—</div><div class="sub" id="pt-payout-sub"></div></div>
           </div>
@@ -287,11 +287,44 @@
           <p class="sub">BEAM Intelligence can suggest skipping an algorithm. It only happens if you click Apply.</p>
         </div>
       </section>
+      <section id="page-account" class="page" hidden>
+        <div class="card" id="acct-out">
+          <h3>BEAM account</h3>
+          <p class="muted">See every PC you mine on, from any of them. Your account is your BTC receiving address plus a password you choose. There's no sign-up and no BEAM server: use the same address and password on each PC.</p>
+          <form id="acct-form" class="form" autocomplete="off">
+            <label>BTC receiving address <input type="text" name="address" spellcheck="false" required></label>
+            <label>Password (8+ characters) <input type="password" name="password" minlength="8" required></label>
+            <label>Password again <input type="password" name="confirm" minlength="8" required></label>
+            <div class="form-actions"><button class="btn primary" type="submit">Sign in on this PC</button><span class="small" id="acct-msg" role="status"></span></div>
+          </form>
+          <ul class="muted small acct-facts">
+            <li>Your password never leaves this PC. It's turned into an encryption key, kept with Windows encryption like your Gemini key.</li>
+            <li>PCs on the same home network share temperatures, history and details with each other, encrypted with that key. A PC without your password can't read any of it or join.</li>
+            <li>PCs anywhere else still show up, from what the pools report for your address: speed, algorithm and pay.</li>
+            <li>Honest limit: pools publish speed and earnings for any address, so anyone who knows your address can see those on the pools' own sites. No app can hide that part.</li>
+            <li>Forgot the password? Sign out and sign in again with a new one on each PC. Your earnings are at the pools and are never affected.</li>
+            <li>The first time, Windows may ask whether BEAM Miner can use your network. Allow it on private networks so your PCs can find each other.</li>
+          </ul>
+        </div>
+        <div id="acct-in" hidden>
+          <div class="card">
+            <h3>Your PCs</h3>
+            <p class="muted small" id="acct-who"></p>
+            <p class="small warn-v" id="acct-warn" hidden></p>
+            <table class="plan-table"><thead><tr><th>PC</th><th>Seen through</th><th>CPU</th><th>GPU</th><th>Pays</th><th>Last seen</th><th></th></tr></thead><tbody id="acct-pcs"></tbody></table>
+            <p class="muted small" id="acct-pool-note"></p>
+            <div class="form-actions"><button class="btn" id="acct-leave">Sign out on this PC</button></div>
+          </div>
+          <div class="card" id="acct-blocked-card" hidden><h3>Removed PCs</h3><p class="muted small">These PCs know your password but you removed them here, so this PC ignores them.</p><ul id="acct-blocked"></ul></div>
+        </div>
+      </section>
+
       <section id="page-analytics" class="page" hidden>
         <div class="an-range" role="group" aria-label="Time range">
           <button class="btn an-r" data-h="24" aria-pressed="true">24 hours</button>
           <button class="btn an-r" data-h="168" aria-pressed="false">7 days</button>
           <button class="btn an-r" data-h="720" aria-pressed="false">30 days</button>
+          <label class="an-pc" hidden>PC <select id="an-pc"></select></label>
         </div>
         <p class="muted small" id="an-empty" hidden>History starts with this version: the app writes down what your PC mined every 5 minutes while it's open, and only on this PC. Check back in an hour.</p>
         <div class="grid g4" id="an-tiles">
@@ -300,7 +333,7 @@
           <div class="card stat"><div class="sub">Confirmed by the pools</div><div class="value" id="an-conf">—</div><div class="sub" id="an-conf-sub"></div></div>
           <div class="card stat"><div class="sub">Average while mining</div><div class="value" id="an-rate">—</div><div class="sub">sats/day, CPU + GPU</div></div>
         </div>
-        <div class="card"><h3>Pay rate</h3><p class="muted small">What each device was earning, in sats/day after fees, at the speed it actually reached.</p><div class="an-chart" id="an-pay"></div></div>
+        <div class="card"><h3>Pay rate</h3><p class="muted small" id="an-pay-note">What each device was earning, in sats/day after fees, at the speed it actually reached.</p><div class="an-chart" id="an-pay"></div></div>
         <div class="card"><h3>Confirmed earnings</h3><p class="muted small">Your lifetime total as the pools confirm it (never goes down). Updates every 10 minutes while the app is open.</p><div class="an-chart" id="an-life"></div></div>
         <div class="grid g2">
           <div class="card"><h3>CPU speed</h3><p class="muted small">Percent of its usual speed on whatever it was mining, so a slowdown stands out. Hover for the real speed.</p><div class="an-chart" id="an-cpu"></div></div>

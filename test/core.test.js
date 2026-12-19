@@ -392,3 +392,24 @@ test('history: keeps 90 days, skips damaged lines, reads by time', () => {
   assert.equal(h.read(0).length, 2);
   assert.equal(h.read(Date.now() - 3600e3).length, 1);
 });
+
+test('pool workers: zpool and unMineable per-PC parsing', () => {
+  const { parseZpool, parseUnmineable, splitWorker } = require('../src/main/workers.js');
+  assert.deepEqual(splitWorker('Desk-gpu', 'yescrypt', 'zpool'), { worker: 'Desk', device: 'gpu' });
+  assert.deepEqual(splitWorker('Desk', 'kawpow', 'zpool'), { worker: 'Desk', device: 'gpu' }); // XMRig KawPow on zpool
+  assert.deepEqual(splitWorker('Laptop', 'randomx', 'unmineable'), { worker: 'Laptop', device: 'cpu' });
+  const z = parseZpool({ miners: [{ ID: 'Desk-cpu', algo: 'yescrypt', accepted: 13700 }, { password: 'c=BTC,ID=Laptop-gpu', algo: 'yespowerR16', accepted: '2100.5' }, { ID: 'idle', algo: 'x', accepted: 0 }] });
+  assert.equal(z.length, 2); assert.equal(z[1].worker, 'Laptop'); assert.equal(z[1].device, 'gpu'); assert.equal(z[1].hs, 2100.5);
+  const u = parseUnmineable({ randomx: { workers: [{ name: 'Laptop', online: true, chr: 8000 }, { name: 'Old', online: false, chr: 5 }] }, kawpow: { workers: [] } });
+  assert.deepEqual(u.map(w => [w.worker, w.device, w.hs]), [['Laptop', 'cpu', 8000]]);
+  assert.deepEqual(parseZpool(null), []); assert.deepEqual(parseUnmineable(undefined), []);
+});
+
+test('account: sealed messages need the same address and password', () => {
+  const { seal, open, deriveKey } = require('../src/main/account.js');
+  const a = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+  const k = deriveKey(a, 'correct horse');
+  assert.deepEqual(open(k, seal(k, { x: 1 })), { x: 1 });
+  assert.equal(open(deriveKey(a, 'correct horsf'), seal(k, { x: 1 })), null);
+  assert.equal(open(deriveKey('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', 'correct horse'), seal(k, { x: 1 })), null);
+});

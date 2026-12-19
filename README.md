@@ -15,10 +15,12 @@ BEAM Miner is a free, open-source cryptocurrency mining manager for Windows. It 
 - Safe default limits (threads, temperatures, RAM reserve), editable and validated
 - Optional Gemini API key storage, encrypted with Windows DPAPI
 - Transparency page: live network log, fee table, data locations
+- Mining (CPU + GPU, auto-switch for the best pay), profitability, BEAM Intelligence (Gemini), Analytics
+- Account: address + password links all your PCs (encrypted home-network sync, pool view for PCs elsewhere)
 - Signed auto-updates: install once, then new versions download, get verified against BEAM's Ed25519 signature, and install with one click (you can turn auto-check off)
 
 ## Not done yet
-Mining, pools, profitability, BEAM Intelligence, wallets and payouts, analytics, multi-device, accounts, macOS. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Schedules and gaming mode, AMD live telemetry, macOS. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Known issues
 - CPU temperature isn't readable on most Windows PCs without a kernel sensor driver (deliberately not installed). The app shows "not readable" instead.

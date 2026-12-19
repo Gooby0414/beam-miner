@@ -13,7 +13,8 @@ Verify what BEAM Miner does yourself instead of trusting claims. Each item says 
 | `generativelanguage.googleapis.com` | BEAM Intelligence (Gemini), only when you ask a question, with your own API key (sent in a header, never in the URL). Your question, the conversation so far, and, only if you allow it in Settings, a snapshot of hashrates, auto-switch tables, earnings totals and hardware model. Never your receiving address, key, or files. | Only when you press Ask on the Intelligence page | **Implemented** (v0.3.0), logged on the Transparency page; mining stats only with the Settings > Privacy toggle on |
 | Your chosen mining pool | Submit shares (Stratum) | Only while mining | Implemented: XMRig connects directly to MoneroOcean (XMR), or unMineable (BTC, CPU) and zpool (BTC, GPU); logged in the app |
 | api.unminable.com, zpool.ca, api.moneroocean.stream, api.coingecko.com | Your earnings card: balance waiting and already paid for **your receiving address** (the only thing sent), plus the coin's USD price | On the Mining page, every 10 min while the app is open, or Refresh | **Implemented**, logged on the Transparency page; totals saved locally in `earnings.json` |
-| pool/explorer APIs | Network stats for profitability | When profitability is enabled | Planned (Phase 3) |
+| zpool.ca (/api/walletEx), api.unminable.com (/v4/address, /v4/account/…/workers) | Account page: which of your workers the pools see mining to **your receiving address** (the only thing sent), with speed per algorithm | Only when you're signed in to an account: when the Account page opens and every 5 min | **Implemented** (v0.5.0), logged on the Transparency page |
+| Your other PCs on the home network | Account sync: UDP broadcast on port 47821 to find them, then plain HTTP on a random port with every body AES-256-GCM encrypted, to swap status and history. Everything is sealed with a key made from your address + password; your address and password are never in the messages | Only when signed in to an account; every 5 min and at launch | **Implemented** (v0.5.0); local network only, never the internet; Windows Firewall asks you first |
 
 How to check: open the Transparency page, or watch the process in Resource Monitor → Network, or with Wireshark. Any connection not in this table is a bug and should be reported.
 
@@ -25,11 +26,12 @@ How to check: open the Transparency page, or watch the process in Resource Monit
 
 ## Privacy
 
-- No telemetry, usage tracking, crash reporting, or accounts. **Implemented**: no such code exists. (The Analytics page is your own history, read from a file on this PC; nothing is sent anywhere.)
-- Stored locally in `%APPDATA%\BEAM Miner\` (installed) or `%APPDATA%\beam-miner\` (from source): `settings.json` (plain text, readable, includes this PC's random device ID and name) `secrets.json` (Gemini key, DPAPI-encrypted), `history.jsonl` (what each device mined, its speed, estimated pay and GPU temperature every 5 minutes, kept 90 days, for the Analytics page), `earnings.json`, `benchmarks*.json` and `ai-usage.json`. Electron also keeps a normal browser cache there.
+- No telemetry, usage tracking or crash reporting. **Implemented**: no such code exists. The optional account (v0.5.0) has no server: it only links your own PCs on your home network, end-to-end encrypted, and reads pool reports for your address. (The Analytics page is your own history, read from a file on this PC; nothing is sent anywhere.)
+- Stored locally in `%APPDATA%\BEAM Miner\` (installed) or `%APPDATA%\beam-miner\` (from source): `settings.json` (plain text, readable, includes this PC's random device ID and name) `secrets.json` (Gemini key, DPAPI-encrypted), `history.jsonl` (what each device mined, its speed, estimated pay and GPU temperature every 5 minutes, kept 90 days, for the Analytics page), `earnings.json`, `benchmarks*.json`, `ai-usage.json`, and when signed in: `account.json` (your address, joined date, removed PCs) and `peers/*.jsonl` (history your other PCs shared, 30 days). The account key is in `secrets.json` (DPAPI); the password itself is never stored. Electron also keeps a normal browser cache there.
 - The update check sends GitHub a normal HTTPS request with the `User-Agent: BEAM-Miner` header and your IP address (unavoidable for any download). Turn it off in Settings → Updates.
 - `updates.localFolder` (developer channel, off unless set by hand in settings.json) reads signed builds from a folder on this PC instead of GitHub. No network is used for that check.
 - Never collected: seed phrases, private keys, exchange logins (Robinhood or any other).
+- Honest limit: pools publish speed and earnings per address for anyone who knows it. The account password protects what your PCs share with each other, not what the pools publish.
 
 ## Release integrity
 

@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.5.0
+- New Account page: sign in with your BTC receiving address plus a password you choose, on every PC you mine on, and see them all from any of them. No sign-up and no BEAM server; the password never leaves the PC (it becomes an encryption key stored with Windows encryption).
+- PCs on the same home network find each other and share live status, temperatures and history, encrypted (AES-256-GCM) with that key. A PC that doesn't know the password can't read it or join, and is flagged. Remove a PC per device.
+- PCs elsewhere still appear, from what zpool and unMineable report for your address (speed, algorithm, pay).
+- Profitability lists every PC and totals across all of them. Analytics has a PC picker: All PCs (one line per PC) or any single PC.
+- Each PC now mines under its own worker name by default (the PC name), so pools can tell your PCs apart.
+
 ## 0.4.1
 - New Analytics page: time mining, estimated and confirmed earnings, pay rate per device, confirmed lifetime earnings, CPU and GPU speed (as % of usual, so slowdowns stand out), GPU temperature and time per algorithm, over 24 hours, 7 days or 30 days. Hover any chart for exact numbers.
 - History is recorded every 5 minutes while the app is open, kept 90 days, and stays on this PC (history.jsonl in the app data folder). Nothing is uploaded.

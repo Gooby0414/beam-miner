@@ -67,8 +67,8 @@ The owner (BEAM) sets priorities and approves releases. Phases set direction, no
 - [ ] External security review, threat model refresh, `npm audit` gate in CI
 
 ## After the Windows release
-- [ ] Multi-device: LAN view with code pairing, read-only ([MULTI_DEVICE.md](MULTI_DEVICE.md))
-- [ ] Optional BEAM account: passkeys, device keys, E2EE sync, self-hostable backend
+- [x] Multi-device and account: address + password, encrypted home-network sync, pool-reported PCs anywhere, all PCs in Profitability and Analytics; read-only (v0.5.0, [MULTI_DEVICE.md](MULTI_DEVICE.md))
+- [ ] Remote PCs beyond the home network with full history (would need a relay server; not planned)
 - [ ] Phase 7: macOS release, separate DMG, Keychain, notarization ([MACOS.md](MACOS.md))
 
 ## Decisions on record
