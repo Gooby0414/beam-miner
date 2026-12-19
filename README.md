@@ -4,7 +4,7 @@
 
 BEAM Miner is a free, open-source cryptocurrency mining manager for Windows. It finds what your PC can mine, runs vetted mining engines, compares real net profit, and pays out to wallets you choose. There is **no developer fee, no telemetry, and no remote access**.
 
-> **Status: public preview (v0.5.1). Windows 10/11, CPU and NVIDIA GPU mining, paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Free, open source, 0% developer fee.** AMD GPU mining telemetry, schedules and macOS are not built yet.
+> **Status: public preview (v0.5.2). Windows 10/11, CPU and NVIDIA GPU mining, paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Free, open source, 0% developer fee.** AMD GPU mining telemetry, schedules and macOS are not built yet.
 >
 > **Downloads:** Windows 10/11 only. macOS: coming soon (no date).
 

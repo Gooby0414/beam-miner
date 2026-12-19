@@ -100,10 +100,8 @@ function defaultLimits(hw) {
   if (l3MB > 0) threads = Math.max(1, Math.min(threads, Math.floor(l3MB / 2)));
   return {
     cpuThreads: threads,
-    cpuMaxPercent: 50,
     cpuMaxTempC: 85,
     gpuMaxTempC: 80,
-    reserveRamMB: 4096,
   };
 }
 

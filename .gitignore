@@ -6,3 +6,8 @@ secrets.json
 settings.json
 .impeccable/
 runtime/
+*.pem
+*.key
+account.json
+earnings.json
+peers/

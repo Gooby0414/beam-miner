@@ -32,6 +32,8 @@ function isAllowed(url) {
   return u.protocol === 'https:' && ALLOWED_HOSTS.has(u.hostname);
 }
 
+const MAX_TEXT = 4 * 1024 * 1024;
+
 async function request(url, { purpose, accept = '*/*', timeoutMs = 30000, method = 'GET', headers = {}, body } = {}) {
   let current = url;
   for (let hop = 0; hop < 6; hop++) {
@@ -49,6 +51,16 @@ async function request(url, { purpose, accept = '*/*', timeoutMs = 30000, method
       current = new URL(res.headers.get('location'), current).href;
       continue;
     }
+    // API answers are read with a size cap, so a broken or hostile server can't make the app buffer gigabytes.
+    // Downloads (engines, updates) stream res.body and are checked against their SHA-256 instead.
+    const capped = async () => {
+      if (Number(res.headers.get('content-length') || 0) > MAX_TEXT) throw new Error(`${new URL(current).hostname} sent too much data`);
+      const chunks = []; let size = 0;
+      for await (const c of res.body ?? []) { size += c.length; if (size > MAX_TEXT) throw new Error(`${new URL(current).hostname} sent too much data`); chunks.push(c); }
+      return Buffer.concat(chunks).toString('utf8');
+    };
+    res.text = capped;
+    res.json = async () => JSON.parse(await capped());
     return res;
   }
   throw new Error('Too many redirects');

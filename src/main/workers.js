@@ -22,6 +22,8 @@ function splitWorker(id, algo, pool) {
   if (m) return { worker: m[1], device: m[2].toLowerCase() };
   return { worker: String(id || 'unnamed'), device: pool === 'zpool' && GPU_ALGOS[algo] ? 'gpu' : 'cpu' };
 }
+// Anyone can mine to an address under any name, so pool names are untrusted: keep only names BEAM could have set.
+const goodName = w => /^[A-Za-z0-9_-]{1,32}$/.test(w.worker) && /^[A-Za-z0-9_./-]{1,24}$/.test(w.algo) && w.hs < 1e15;
 
 /** zpool's walletEx lists connected miners; ID comes from the "ID=" in the password, hashrate is in H/s. */
 function parseZpool(z) {
@@ -29,7 +31,7 @@ function parseZpool(z) {
     const id = m.ID || String(m.password || '').match(/ID=([^,]+)/)?.[1] || '';
     const algo = String(m.algo || '');
     return { ...splitWorker(id, algo, 'zpool'), algo, hs: num(m.accepted), pool: 'zpool' };
-  }).filter(w => w.hs > 0);
+  }).filter(w => w.hs > 0 && goodName(w));
 }
 
 /** unMineable groups workers by algorithm; field names have varied, so read the common ones. */
@@ -39,7 +41,7 @@ function parseUnmineable(d) {
     for (const w of Array.isArray(group?.workers) ? group.workers : []) {
       if (w.online === false) continue;
       const hs = num(w.chr ?? w.hr ?? w.rhr ?? w.hashrate);
-      if (hs > 0) out.push({ ...splitWorker(w.name ?? w.worker, algo, 'unmineable'), algo, hs, pool: 'unMineable' });
+      if (hs > 0 && goodName({ worker: splitWorker(w.name ?? w.worker, algo).worker, algo, hs })) out.push({ ...splitWorker(w.name ?? w.worker, algo, 'unmineable'), algo, hs, pool: 'unMineable' });
     }
   }
   return out;
@@ -55,7 +57,7 @@ async function poolWorkers(address) {
       return a?.uuid ? parseUnmineable((await json(`https://api.unminable.com/v4/account/${a.uuid}/workers`, 'unMineable: which of your PCs are mining (per worker)')).data) : [];
     })().catch(e => { errors.push(`unMineable: ${e.message}`); return []; }),
   ]);
-  const merged = {};
+  const merged = Object.create(null);
   for (const w of [...z, ...u]) {
     const k = `${w.worker}|${w.device}`;
     if (!merged[k] || w.hs > merged[k].hs) merged[k] = w;

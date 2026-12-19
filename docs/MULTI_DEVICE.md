@@ -1,15 +1,19 @@
-# Multi-device and account (v0.5.0)
+# Multi-device and account (protocol v2, since v0.5.2)
 
 ## What the user does
-Account page → BTC receiving address + a password (8+ characters) → Sign in. Repeat on every PC with the same address and password. Optional: give each PC a name in Settings → This PC.
+Account page → BTC receiving address + a password (12+ characters) → Sign in. Repeat on every PC with the same address and password. Linking is on by default (Account → Link my other PCs, beta) and can be switched off per PC. Optional: give each PC a name in Settings → This PC.
 
 ## How it works
-- **Key:** `scrypt(password, "beam-miner-account:" + address, N=2^15)`, 32 bytes. Stored DPAPI-encrypted as `accountKey`; the password is discarded.
-- **Discovery:** UDP broadcast on port 47821 every 5 min and at launch: `"BEAM1"` + account tag (HMAC of the key, 8 bytes) + address tag (SHA-256 of the address, 8 bytes) + sealed `{device id, name, port, time}`.
+- **Key:** `scrypt(password, "beam-miner-account:" + address, N=2^17, r=8, p=1)` (about 128 MB, a few hundred ms), 32 bytes, stored DPAPI-encrypted as `accountKey`; the password is discarded. HKDF-SHA256 splits it into an encryption key and a discovery-tag key.
+- **Password rules:** 12+ characters, at least two kinds of character (or 20+ characters), no very common passwords, not the address. Offline guessing from a captured packet is possible for any password-derived key; length plus the expensive scrypt is the defence.
+- **Discovery:** UDP broadcast on port 47821 every 30 s and at launch: `"BEAM2"` + account tag (HMAC of the tag key and the 10-minute time bucket, 8 bytes) + address tag (SHA-256 of the address and the time bucket, 8 bytes) + sealed `{device id, name, port, time}`. Both tags change every 10 minutes, so a PC can't be tracked between networks by a fixed tag.
   - Same account tag → our PC. Same address tag but different account tag → "a PC with a different password" warning. Anything else is ignored.
-- **Sync:** each PC runs an HTTP server on a random port. `POST /v1/sync` with an AES-256-GCM sealed body: the PC's record (name, worker, version, current algorithm/speed/pay per device, hardware model) plus history since what the peer already has (max 30 days). The reply is sealed the same way. Messages older than 10 minutes, unsealable or from removed PCs get 403. 4 MB limit.
+- **Sync:** each PC runs an HTTP server on a random port, answering only home-network and link-local addresses. `POST /v1/sync` with an AES-256-GCM sealed body: the PC's record (name, worker, version, current algorithm/speed/pay per device, hardware model) plus history since what the peer already has (max 30 days, max 9000 samples, no pool reports). The reply is sealed the same way.
+- **Refused (403, no detail):** anything that doesn't decrypt, has no time or a time more than 10 minutes off, is a replay of a message already seen, comes from a removed PC, or names a device id that isn't a UUID. 2 MB body limit, 8 connections, short timeouts, at most 32 linked PCs, 8 MB stored history per PC.
+- **Everything a peer sends is cleaned** before it's stored or shown: names cut to 64 characters with control and direction-override characters removed, worker names `[A-Za-z0-9_-]{1,32}`, numbers must be finite and in range, sample times can't be in the future.
 - **Never in a message:** the address, the password, the key, any other secret.
-- **Pool view:** zpool walletEx and unMineable workers endpoints, by address, show every worker mining to it, anywhere. Deduplicated by worker name against PCs synced over the network.
+- **Pool view:** zpool walletEx and unMineable workers endpoints, by address, show every worker mining to it, anywhere. Only worker names BEAM could have set are shown; deduplicated by worker name against PCs synced over the network.
+- **Accounts from before v0.5.2** stay signed in and keep mining, but can't link until the user signs in again (the app says so).
 
 ## Limits (said in the app)
 - Without a server the password can't be checked against the address: a PC with a different password simply forms a separate group (and is flagged on the network).

@@ -70,20 +70,20 @@ test('default limits: half the threads, capped by L3 (2 MB per RandomX thread)',
 });
 
 test('config: sanitize drops bad values and unknown keys', () => {
-  const { config: c, rejected } = config.sanitize({ limits: { cpuMaxPercent: 500, gpuMaxTempC: 70 }, evil: { wallet: 'x' }, startup: { launchOnLogin: 'yes' } });
-  assert.equal(c.limits.cpuMaxPercent, 50);
+  const { config: c, rejected } = config.sanitize({ limits: { cpuMaxTempC: 100, gpuMaxTempC: 70 }, evil: { wallet: 'x' }, startup: { launchOnLogin: 'yes' } });
+  assert.equal(c.limits.cpuMaxTempC, 85, 'a temperature cutoff above 95 °C is refused');
   assert.equal(c.limits.gpuMaxTempC, 70);
   assert.equal(c.startup.launchOnLogin, false);
   assert.equal(c.evil, undefined);
-  assert.deepEqual(rejected.sort(), ['limits.cpuMaxPercent', 'startup.launchOnLogin']);
+  assert.deepEqual(rejected.sort(), ['limits.cpuMaxTempC', 'startup.launchOnLogin']);
 });
 
 test('config: applyPatch validates, load/save round-trips, corrupt file falls back', () => {
   const base = config.defaults();
   assert.throws(() => config.applyPatch(base, { 'limits.cpuMaxTempC': 120 }), /Invalid/);
   assert.throws(() => config.applyPatch(base, { 'mining.devFee': 1 }), /Unknown/);
-  const next = config.applyPatch(base, { 'limits.cpuThreads': null, 'limits.cpuMaxPercent': 75 });
-  assert.equal(base.limits.cpuMaxPercent, 50, 'original untouched');
+  const next = config.applyPatch(base, { 'limits.cpuThreads': null, 'limits.cpuMaxTempC': 75 });
+  assert.equal(base.limits.cpuMaxTempC, 85, 'original untouched');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-'));
   const file = path.join(dir, 'settings.json');
   config.save(file, next);
@@ -414,20 +414,72 @@ test('account: sealed messages need the same address and password', () => {
   assert.equal(open(deriveKey('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', 'correct horse'), seal(k, { x: 1 })), null);
 });
 
-test('account: signed in but not linked opens no ports; linking is opt-in', async () => {
-  const { createAccount } = require('../src/main/account');
+test('account: password rules and local-network-only addresses', () => {
+  const { passwordProblem, isLocalIp } = require('../src/main/account');
+  for (const weak of ['sunshine1', 'winter2026', 'password12345', 'aaaaaaaaaaaaaa1', 'alllowercaseword']) assert.ok(passwordProblem(weak), weak);
+  for (const ok of ['Green-Tractor-49-Lamp', 'correct horse battery staple']) assert.equal(passwordProblem(ok), null, ok);
+  for (const ip of ['192.168.1.5', '10.0.0.2', '172.20.1.1', '127.0.0.1', '::ffff:192.168.0.9', 'fe80::1', '::1']) assert.ok(isLocalIp(ip), ip);
+  for (const ip of ['8.8.8.8', '172.32.0.1', '::ffff:1.1.1.1', '2001:db8::1', '', '::1a']) assert.ok(!isLocalIp(ip), ip);
+});
+
+test('account: hostile peers who know the password are cleaned up or refused (audit regressions)', async () => {
+  const http = require('node:http');
+  const { createAccount, deriveKey, seal } = require('../src/main/account');
   const mem = {}; const secrets = { get: k => mem[k] ?? null, set: (k, v) => { mem[k] = v; }, clear: k => { delete mem[k]; } };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-acct-'));
-  const a = createAccount({ dataDir, secrets, getRecord: () => ({ name: 'T' }), readOwnHistory: () => [], diag: () => {}, bindHost: '127.0.0.1', udpPort: 0 });
-  const s = a.join('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'password123');
-  assert.equal(s.joined, true); assert.equal(s.lan, false); assert.equal(a.port, null);
-  a.setLan(true);
+  fs.writeFileSync(path.join(dataDir, 'history.jsonl'), '{"t":1}\n');
+  const addr = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', pw = 'Green-Tractor-49-Lamp';
+  const mk = () => createAccount({ dataDir, secrets, getRecord: () => ({ id: '11111111-1111-4111-8111-111111111111', name: 'Me' }), readOwnHistory: () => [], bindHost: '127.0.0.1', udpPort: 0 });
+  const a = mk();
+  assert.throws(() => a.join(addr, 'sunshine1'), /12 characters/);
+  const st = a.join(addr, pw);
+  assert.equal(st.lan, true, 'linking is on by default');
   await new Promise(r => setTimeout(r, 100));
   assert.ok(a.port > 0);
+  const enc = Buffer.from(crypto.hkdfSync('sha256', deriveKey(addr, pw), Buffer.alloc(0), 'beam-miner-enc', 32));
+  const send = buf => new Promise(res => {
+    const req = http.request({ host: '127.0.0.1', port: a.port, method: 'POST', path: '/v1/sync' }, r => { r.resume(); r.on('end', () => res(r.statusCode)); });
+    req.on('error', () => res(0)); req.end(buf);
+  });
+  const peer = '22222222-2222-4222-8222-222222222222';
+  // __proto__ and path-traversal ids are refused, and nothing leaks onto Object.prototype
+  assert.equal(await send(seal(enc, { from: '__proto__', t: Date.now(), record: { name: 'x' } })), 403);
+  assert.equal(await send(seal(enc, { from: '../history', t: Date.now() })), 403);
+  assert.equal(({}).record, undefined); assert.equal(({}).seen, undefined);
+  // a message with no time, or a replayed copy, is refused
+  assert.equal(await send(seal(enc, { from: peer })), 403);
+  const msg = seal(enc, { from: peer, t: Date.now(), record: { name: `Evil\u202e${'x'.repeat(5000)}`, worker: 12345, now: { cpu: { algo: '<b>', hs: 1e400, sats: -5 } } },
+    samples: [{ t: Date.now() - 60000, cpu: { algo: 'rx', hs: 100, sats: 5 } }, { t: 9e15, cpu: { hs: 1 } }] });
+  assert.equal(await send(msg), 200);
+  assert.equal(await send(msg), 403, 'replay refused');
+  const rec = a.status().peers[0].record;
+  assert.equal(rec.name.length, 64); assert.ok(!rec.name.includes('\u202e'));
+  assert.equal(rec.worker, null); assert.equal(rec.now.cpu.algo, null); assert.equal(rec.now.cpu.hs, null); assert.equal(rec.now.cpu.sats, null);
+  assert.equal(a.peerHistory(peer, 0).length, 1, 'the far-future sample is dropped, the real one kept');
+  // a later real sample still gets in (history can't be frozen by a future timestamp)
+  assert.equal(await send(seal(enc, { from: peer, t: Date.now(), samples: [{ t: Date.now(), cpu: { algo: 'rx', hs: 100, sats: 5 } }] })), 200);
+  assert.equal(a.peerHistory(peer, 0).length, 2);
+  // Remove can't reach files outside peers/
+  a.block('../history'); a.unblock('../../x');
+  assert.ok(fs.existsSync(path.join(dataDir, 'history.jsonl')));
+  assert.deepEqual(a.peerHistory('../history', 0), []);
+  // turning linking off closes the port; a fresh instance remembers the choice and the sign-in
   a.setLan(false); assert.equal(a.port, null);
-  // remembered across restarts: a new instance on the same folder is still signed in, still unlinked
-  const b = createAccount({ dataDir, secrets, getRecord: () => ({ name: 'T' }), readOwnHistory: () => [], diag: () => {}, bindHost: '127.0.0.1', udpPort: 0 });
-  b.start(); assert.equal(b.status().joined, true); assert.equal(b.port, null);
-  a.leave();
-  b.stop();
+  const b = mk(); b.start(); assert.equal(b.status().joined, true); assert.equal(b.status().lan, false); assert.equal(b.port, null);
+  a.leave(); b.stop();
+});
+
+test('account: accounts from before v0.5.2 stay signed in but must sign in again to link', () => {
+  const { createAccount } = require('../src/main/account');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-acct-'));
+  fs.writeFileSync(path.join(dataDir, 'account.json'), JSON.stringify({ address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', blocked: ['../x'], peers: { __proto__: { name: 'p' }, 'bad': {} }, lan: false }));
+  const secrets = { get: () => 'ab'.repeat(32), set() {}, clear() {} };
+  const a = createAccount({ dataDir, secrets, getRecord: () => ({ id: '11111111-1111-4111-8111-111111111111' }), readOwnHistory: () => [], bindHost: '127.0.0.1', udpPort: 0 });
+  a.start();
+  const s = a.status();
+  assert.equal(s.joined, true); assert.equal(s.needsRejoin, true); assert.equal(s.lan, true); assert.equal(a.port, null);
+  assert.deepEqual(s.blocked, []); assert.deepEqual(s.peers, []);
+  // a key Windows can't decrypt means "signed out", not a crash
+  const b = createAccount({ dataDir, secrets: { get: () => { throw new Error('DPAPI'); }, set() {}, clear() {} }, getRecord: () => ({ id: 'x' }), readOwnHistory: () => [] });
+  b.start(); assert.equal(b.status().joined, false);
 });

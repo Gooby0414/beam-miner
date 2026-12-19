@@ -300,11 +300,12 @@ const usdAmt = (v, usd) => usd && v != null ? `≈ $${(v * usd).toFixed(2)}` : '
 function renderHugePages(h) {
   $('#hp-row').hidden = false;
   $('#hp-enable').hidden = h !== 'missing';
-  $('#hp-text').innerHTML = {
-    active: '<strong>Huge pages: on ✓</strong> <span class="muted">RandomX runs about 50% faster now. The auto-switch re-measures it and switches if it beats the current pick.</span>',
-    signout: '<strong>Huge pages: allowed, one step left.</strong> <span class="muted">Sign out of Windows and back in (or restart the PC). They switch on after that.</span>',
-    missing: '<strong>Huge pages: off.</strong> <span class="muted">They make RandomX CPU mining about 50% faster. Windows needs to allow it once: approve the admin prompt, then sign out of Windows and back in.</span>',
-  }[h] || '';
+  const [head, body] = {
+    active: ['Huge pages: on ✓', 'RandomX runs about 50% faster now. The auto-switch re-measures it and switches if it beats the current pick.'],
+    signout: ['Huge pages: allowed, one step left.', 'Sign out of Windows and back in (or restart the PC). They switch on after that.'],
+    missing: ['Huge pages: off.', 'They make RandomX CPU mining about 50% faster. Windows needs to allow it once: approve the admin prompt, then sign out of Windows and back in.'],
+  }[h] || ['', ''];
+  $('#hp-text').replaceChildren(el('strong', { text: head }), ' ', el('span', { class: 'muted', text: body }));
 }
 function renderEarnings(e) {
   if (!e) return;
@@ -355,15 +356,16 @@ async function renderAccount() {
   if (!a.joined) { if (a.address && !$('#acct-form').address.value) $('#acct-form').address.value = a.address; return; }
   $('#acct-who').textContent = `Signed in as ${a.address.slice(0, 8)}…${a.address.slice(-6)}. This PC is "${a.me.name}", mining as worker "${a.me.worker}" (change the name in Settings).`;
   const warn = [];
+  if (a.needsRejoin) warn.push('Security upgrade: to link your PCs, sign out and sign in again with a 12+ character password. Mining on this PC is not affected.');
   if (a.strangers) warn.push(`A PC on your network uses this address with a different password, so it can't sync. Sign in there again with the same password.`);
   const names = [a.me.worker, ...a.peers.map(p => p.record?.worker).filter(Boolean)].map(w => w.toLowerCase());
   if (new Set(names).size < names.length) warn.push('Two of your PCs use the same worker name, so the pools count them as one. Give each PC its own name in Settings.');
   $('#acct-lan').checked = a.lan;
-  if (a.lan && !a.listening) warn.push('This PC is not listening for your other PCs yet. If Windows asked about network access, allow BEAM Miner on private networks.');
+  if (a.lan && !a.listening && !a.needsRejoin) warn.push('This PC is not listening for your other PCs yet. If Windows asked about network access, allow BEAM Miner on private networks.');
   $('#acct-warn').hidden = !warn.length; $('#acct-warn').textContent = warn.join(' ');
   const dev = n => (n ? `${n.algo ?? '—'} · ${fmtHr(n.hs)}` : 'off');
   const pays = (...ns) => { const v = ns.reduce((t, n) => t + (n?.sats ?? 0), 0); return v ? `${Math.round(v)} sats/day` : '—'; };
-  const rows = [el('tr', {}, el('td', {}, el('span', { class: 'dot on' }), `${a.me.name} (this PC)`), el('td', { text: '—' }),
+  const rows = [el('tr', {}, el('td', {}, el('span', { class: 'dot on' }), a.me.name, ' ', el('span', { class: 'pc-badge', text: 'this PC' })), el('td', { text: '—' }),
     el('td', { text: dev(a.me.now.cpu) }), el('td', { text: dev(a.me.now.gpu) }), el('td', { text: pays(a.me.now.cpu, a.me.now.gpu) }), el('td', { text: 'now' }), el('td'))];
   const known = new Set(names);
   for (const p of a.peers) {
@@ -374,7 +376,7 @@ async function renderAccount() {
       el('td', { text: n ? dev(n.cpu) : 'offline' }), el('td', { text: n ? dev(n.gpu) : 'offline' }), el('td', { text: n ? pays(n.cpu, n.gpu) : '—' }),
       el('td', { text: p.online ? 'now' : ago(p.seen) }), el('td', {}, rm)));
   }
-  const poolOnly = {};
+  const poolOnly = Object.create(null); // pool worker names are untrusted: no prototype keys
   for (const w of a.pool?.workers ?? []) if (!known.has(w.worker.toLowerCase())) (poolOnly[w.worker] ??= {})[w.device] = w;
   for (const [w, d] of Object.entries(poolOnly)) {
     rows.push(el('tr', {}, el('td', {}, el('span', { class: 'dot on' }), w), el('td', { text: 'Pool report only' }),
@@ -488,7 +490,7 @@ function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
       const p = s.points[i];
       dots[k].setAttribute('visibility', p.y == null ? 'hidden' : 'visible');
       if (p.y != null) { dots[k].setAttribute('cx', x(t)); dots[k].setAttribute('cy', y(p.y)); }
-      rows.push(el('div', {}, el('span', { class: 'sw', style: `background:${s.color}` }), `${s.name}: `, el('b', { text: p.y == null ? 'not mining' : fmt(p.y) }), p.note ? ` · ${p.note}` : ''));
+      rows.push(el('div', {}, swatch(s.color), `${s.name}: `, el('b', { text: p.y == null ? 'not mining' : fmt(p.y) }), p.note ? ` · ${p.note}` : ''));
     });
     tip.replaceChildren(...rows); tip.hidden = false;
     const left = (x(t) / W) * box.width;
@@ -498,11 +500,13 @@ function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
   host.append(svg, tip);
 }
 
+/** Color chip set through element.style: the page's security policy blocks inline style attributes. */
+function swatch(color) { const sw = el('span', { class: 'sw' }); sw.style.background = color; return sw; }
 function legend(host, series) {
   host.parentElement.querySelector('.an-legend')?.remove();
   series = series.filter(s => s.points.some(p => p.y != null));
   if (series.length < 2) return;
-  host.after(el('div', { class: 'an-legend' }, ...series.map(s => el('span', {}, el('span', { class: 'sw', style: `background:${s.color}` }), s.name))));
+  host.after(el('div', { class: 'an-legend' }, ...series.map(s => el('span', {}, swatch(s.color), s.name))));
 }
 
 // One color per PC in "All PCs" view, in a fixed order (validated dark-surface categorical slots), never cycled.
@@ -512,8 +516,10 @@ const PC_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac
 function analyticsPcs(data) {
   const pcs = [{ key: 'me', name: `${data.me.name} (this PC)`, samples: data.samples }];
   const synced = new Set([data.me.worker.toLowerCase()]);
-  for (const p of data.peers) { pcs.push({ key: p.id, name: p.name, samples: p.samples }); if (p.worker) synced.add(p.worker.toLowerCase()); }
-  const pool = {};
+  // Other PCs pick their own names: they can't borrow this PC's "(this PC)" label.
+  const theirs = n => String(n).replace(/\s*\((this pc|pool report)\)\s*$/i, '') || 'Unnamed PC';
+  for (const p of data.peers) { pcs.push({ key: p.id, name: theirs(p.name), samples: p.samples }); if (p.worker) synced.add(p.worker.toLowerCase()); }
+  const pool = Object.create(null);
   for (const s of data.samples) for (const w of s.pool ?? []) {
     if (synced.has(w.worker.toLowerCase())) continue;
     const pc = pool[w.worker] ??= { key: `pool:${w.worker}`, name: `${w.worker} (pool report)`, byT: new Map() };
@@ -573,7 +579,7 @@ async function renderAnalytics() {
   const median = a => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
   for (const d of ['cpu', 'gpu']) {
     const series = shown.map(p => {
-      const byAlgo = {};
+      const byAlgo = Object.create(null);
       for (const s of p.samples) if (s[d]?.hs) (byAlgo[s[d].algo] ??= []).push(s[d].hs);
       const usual = Object.fromEntries(Object.entries(byAlgo).map(([a, v]) => [a, median(v)]));
       return { name: all ? p.name : d.toUpperCase(), color: all ? p.color : AN_COLOR[d],
@@ -587,7 +593,7 @@ async function renderAnalytics() {
   lineChart($('#an-temp'), { series: temps.length ? temps : [{ name: 'GPU', color: AN_COLOR.gpu, points: [] }], from, to, fmt: v => `${Math.round(v)} °C`, hours, zero: false });
   legend($('#an-temp'), all ? temps : []);
 
-  const groups = {};
+  const groups = Object.create(null);
   for (const p of shown) for (const s of p.samples) for (const d of ['cpu', 'gpu']) {
     if (!s[d]) continue;
     const g = groups[`${p.key}|${d}|${s[d].algo}`] ??= { pc: p.name, d, algo: s[d].algo ?? 'unknown', n: 0, hs: [], sats: [] };

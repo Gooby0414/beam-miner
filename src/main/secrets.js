@@ -14,7 +14,14 @@ const fs = require('node:fs');
 const KEY_PATTERN = /^[\x21-\x7E]{20,512}$/;
 
 function createStore(file, safeStorage) {
-  const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+  const read = () => {
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { return {}; }
+    try { const d = JSON.parse(raw); return d && typeof d === 'object' && !Array.isArray(d) ? d : {}; } catch {
+      try { fs.renameSync(file, `${file}.corrupt-${Date.now()}`); } catch { /* leave it */ } // keep the damaged file instead of overwriting it
+      return {};
+    }
+  };
   const write = data => { fs.writeFileSync(`${file}.tmp`, JSON.stringify(data)); fs.renameSync(`${file}.tmp`, file); };
 
   return {
@@ -29,7 +36,9 @@ function createStore(file, safeStorage) {
     /** Main process only (used by the Gemini client in Phase 3). */
     get(name) {
       const enc = read()[name];
-      return enc ? safeStorage.decryptString(Buffer.from(enc, 'base64')) : null;
+      if (!enc) return null;
+      // Windows can't decrypt it after a password reset or a profile move: treat it as not saved instead of failing to start.
+      try { return safeStorage.decryptString(Buffer.from(enc, 'base64')); } catch { return null; }
     },
     clear(name) { const d = read(); delete d[name]; write(d); },
   };

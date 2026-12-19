@@ -74,7 +74,7 @@ function latestInSums(sums, kind) {
 function createUpdater(app, currentVersion, { localFolder = null } = {}) {
   const kind = installKind(app);
   let state = { status: 'idle', kind, currentVersion, source: localFolder ? 'local' : 'github' };
-  let readyFile = null;
+  let readyFile = null, readyHash = null;
   let installing = false;
   const set = patch => { state = { ...state, ...patch, checkedAt: patch.status === 'checking' ? state.checkedAt : new Date().toISOString() }; };
 
@@ -144,14 +144,14 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       if (!expected) throw new Error(`${exe} is not in the signed checksum list.`);
 
       set({ status: 'downloading', latest, message: `Getting ${latest}…` });
-      const dir = path.join(os.tmpdir(), 'beam-miner-update');
+      const dir = path.join(app.getPath('userData'), 'updates'); // not the shared temp folder
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, exe);
       if (await rel.fetch(file) !== expected) {
         fs.rmSync(file, { force: true });
         throw new Error('The update file does not match the signed checksum. It was deleted.');
       }
-      readyFile = file;
+      readyFile = file; readyHash = expected;
       set({ status: 'ready', latest, message: `Version ${latest} is verified. It installs when you close BEAM Miner, or restart now.` });
     } catch (err) {
       set({ status: 'error', message: err.message });
@@ -161,6 +161,10 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
 
   function launchInstaller(relaunch) {
     if (installing || state.status !== 'ready' || !readyFile) return false;
+    // Check the file again right before running it: it may have been changed on disk since it was verified.
+    let now = null;
+    try { now = crypto.createHash('sha256').update(fs.readFileSync(readyFile)).digest('hex'); } catch { /* missing */ }
+    if (now !== readyHash) { fs.rmSync(readyFile, { force: true }); readyFile = null; set({ status: 'error', message: 'The downloaded update changed after it was checked, so it was deleted. It will download again.' }); return false; }
     installing = true;
     if (kind === 'setup') {
       // electron-builder NSIS flags: silent in-place update; --force-run starts the app again afterwards.

@@ -48,7 +48,14 @@ async function usdPrice(coin) {
 
 function createEarnings(dataDir, coinFor) {
   const file = path.join(dataDir, 'earnings.json');
-  const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+  const read = () => {
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { return {}; }
+    try { const d = JSON.parse(raw); return d && typeof d === 'object' && !Array.isArray(d) ? d : {}; } catch {
+      try { fs.renameSync(file, `${file}.corrupt-${Date.now()}`); } catch { /* leave it */ } // keep the damaged ledger, don't overwrite it
+      return {};
+    }
+  };
 
   /** Last saved snapshot for this address (shown instantly, before the pools answer). */
   const cached = address => read()[address] || null;
@@ -59,8 +66,11 @@ function createEarnings(dataDir, coinFor) {
     const [results, usd] = await Promise.all([Promise.allSettled(SOURCES[coin].map(f => f(address))), usdPrice(coin)]);
     const ledger = read();
     const prev = ledger[address] || { firstSeen: new Date().toISOString(), lifetime: 0, sources: [] };
-    const sources = results.map((r, i) => r.status === 'fulfilled' ? r.value
-      : { ...(prev.sources[i] || {}), error: String(r.reason?.message || r.reason) }); // keep last good numbers if a pool is down
+    // A pool figure that isn't a sane amount (negative, NaN, 10+ coins) is treated like a pool that's down,
+    // because lifetime below only ever goes up and one bad answer would stick forever.
+    const sane = v => v == null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 10);
+    const sources = results.map((r, i) => r.status === 'fulfilled' && ['pending', 'paid', 'unconfirmed'].every(k => sane(r.value?.[k])) ? r.value
+      : { ...(prev.sources[i] || {}), error: r.status === 'fulfilled' ? 'the pool sent numbers that make no sense; kept the last good ones' : String(r.reason?.message || r.reason) }); // keep last good numbers if a pool is down
     const pending = sources.reduce((t, s) => t + num(s.pending), 0);
     const paid = sources.reduce((t, s) => t + num(s.paid), 0);
     const unconfirmed = sources.reduce((t, s) => t + num(s.unconfirmed), 0);
@@ -70,7 +80,8 @@ function createEarnings(dataDir, coinFor) {
       lifetime: Math.max(num(prev.confirmedLifetime), confirmed + paid), confirmedLifetime: Math.max(num(prev.confirmedLifetime), confirmed + paid), unconfirmed, usd: usd || prev.usd || null };
     ledger[address] = entry;
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(ledger, null, 2));
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(ledger, null, 2));
+    fs.renameSync(`${file}.tmp`, file); // a crash mid-save never leaves half a ledger
     return entry;
   }
 

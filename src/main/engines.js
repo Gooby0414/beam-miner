@@ -140,7 +140,8 @@ function requestHugePages(markerFile) {
   const sid = csv.trim().split(',').pop().replace(/"/g, '');
   if (!/^S-1-[\d-]+$/.test(sid)) throw new Error('Could not read your Windows account ID.');
   const script = [
-    `$sid='${sid}'; $f=Join-Path $env:TEMP 'beam-lpm.inf'; $db=Join-Path $env:TEMP 'beam-lpm.sdb'`,
+    // Admin-only Windows temp folder with a random name: a file in the user's %TEMP% could be swapped while the elevated script reads it.
+    `$sid='${sid}'; $n=[guid]::NewGuid().ToString(); $f=Join-Path $env:windir "Temp\\beam-lpm-$n.inf"; $db=Join-Path $env:windir "Temp\\beam-lpm-$n.sdb"`,
     'secedit /export /cfg $f /areas USER_RIGHTS | Out-Null',
     '$c = Get-Content $f',
     "$line = $c | Where-Object { $_ -like 'SeLockMemoryPrivilege*' }",

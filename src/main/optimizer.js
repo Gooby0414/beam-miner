@@ -36,10 +36,11 @@ const CPU_ALGOS = {
  * unMineable keeps 1% (its fee) and converts XMR to BTC.
  */
 function randomxEntry(net, px) {
+  if (!(Number(net.difficulty) > 0) || !Number.isFinite(Number(net.difficulty))) throw new Error('bad RandomX inputs');
   const nethash = Number(net.difficulty) / 120; // Monero targets one block per 120 s
   const xmrPerDay = 1e6 / nethash * 720 * Number(net.value) / 1e12;
   const mbtc = xmrPerDay * Number(px.monero.usd) / Number(px.bitcoin.usd) * 1000;
-  if (!(mbtc > 0)) throw new Error('bad RandomX inputs');
+  if (!(mbtc > 0) || !Number.isFinite(mbtc)) throw new Error('bad RandomX inputs');
   return { port: null, mbtc_mh_factor: 1, actual_last24h: mbtc, estimate_current: mbtc, fees: 1, workers: 999999 };
 }
 
@@ -61,8 +62,10 @@ function rank(status, hashrates, algos = GPU_ALGOS) {
     const units = hs / 1e6 / Number(s.mbtc_mh_factor || 1);
     const gross = units * perUnit / 1000; // BTC/day
     const net = gross * (1 - Number(s.fees || 0) / 100) * (1 - def.devFee);
-    rows.push({ algo, ...def, port: s.port, workers: s.workers, hashrate: hs, btcPerDay: net,
-      usable: Number(s.workers) >= MIN_WORKERS && net > 0 });
+    // A real PC earns far under 0.01 BTC a day: anything above (or NaN/Infinity) is a broken or spoofed pool figure.
+    const sane = Number.isFinite(net) && net > 0 && net < 0.01;
+    rows.push({ algo, ...def, port: s.port, workers: s.workers, hashrate: hs, btcPerDay: sane ? net : 0,
+      usable: Number(s.workers) >= MIN_WORKERS && sane });
   }
   return rows.sort((a, b) => b.btcPerDay - a.btcPerDay);
 }

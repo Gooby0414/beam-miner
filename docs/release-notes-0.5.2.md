@@ -1,4 +1,4 @@
-**BEAM Miner 0.5.1: public preview for Windows**
+**BEAM Miner 0.5.2: public preview for Windows**
 
 Free, open-source Windows crypto miner. It auto-switches to the best-paying algorithm and pays BTC to your own receiving address. 0% developer fee.
 
@@ -10,7 +10,7 @@ What's in it:
 - BEAM Intelligence (optional, your own Gemini key; never changes settings without your click)
 - Safe defaults, a live network log, and signed self-updates
 
-Downloads: use `BEAM-Miner-0.5.1-setup.exe` (or the portable `.exe`). Check them against `SHA256SUMS.txt`, which is signed with BEAM's Ed25519 key (`SHA256SUMS.txt.sig`; public key `release-key.pub.pem` in the repo).
+Downloads: use `BEAM-Miner-0.5.2-setup.exe` (or the portable `.exe`). Check them against `SHA256SUMS.txt`, which is signed with BEAM's Ed25519 key (`SHA256SUMS.txt.sig`; public key `release-key.pub.pem` in the repo).
 
 Not code-signed yet: on first launch Windows SmartScreen shows a warning. Click More info → Run anyway.
 

@@ -7,7 +7,7 @@
 //   (visible on the Transparency page). Phase 1 makes no network connections at all.
 // - No remote access, no telemetry, no auto-start unless the user turns it on.
 
-const { app, BrowserWindow, ipcMain, safeStorage, session, shell, powerSaveBlocker, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, session, shell, powerSaveBlocker, Tray, Menu, nativeImage, dialog } = require('electron');
 const path = require('node:path');
 const hardware = require('./hardware');
 const caps = require('./capabilities');
@@ -115,6 +115,30 @@ function createWindow() {
 }
 
 /** Only our own page may call IPC. */
+/** A Windows dialog from the main process: the page can't click it or fake it, so risky changes always get a real yes. */
+async function confirmNative(message, detail, ok) {
+  const w = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  const o = { type: 'question', buttons: ['Cancel', ok], defaultId: 0, cancelId: 0, noLink: true, title: 'BEAM Miner', message, detail };
+  return (w ? await dialog.showMessageBox(w, o) : await dialog.showMessageBox(o)).response === 1;
+}
+/** Where mining pays changes only here, after the user confirms the full address in a Windows dialog. */
+async function confirmPayout(address, why) {
+  const old = settings.mining.address;
+  if (!old || old === address) return;
+  const okd = await confirmNative('Change where your mining pays?', `${why}
+
+New address:
+${address}
+
+Current address:
+${old}
+
+Only continue if the new address is yours.`, 'Pay to the new address');
+  if (!okd) throw new Error('Kept your current payout address.');
+}
+// Settings the page may never set directly: the payout address and mining state change only through Start and sign-in.
+const MAIN_ONLY = new Set(['mining.address', 'mining.running', 'mining.consented']);
+
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
     if (!event.senderFrame?.url.startsWith('file:')) throw new Error('Rejected IPC from untrusted frame');
@@ -131,6 +155,7 @@ handle('hw:redetect', () => getHardware(true));
 handle('hw:telemetry', async () => hardware.telemetry((await getHardware()).hw.cpu.tempAvailable));
 handle('config:get', () => settings);
 handle('config:set', patch => {
+  if (!patch || typeof patch !== 'object' || Object.keys(patch).some(k => MAIN_ONLY.has(k))) throw new Error('That setting changes only through Start or sign-in.');
   settings = config.applyPatch(settings, patch);
   config.save(configFile, settings);
   if ('startup.launchOnLogin' in patch) applyLoginItem();
@@ -164,17 +189,22 @@ function ensureEngines(why) {
       const asked = path.join(dataDir, 'defender-exclusion-asked');
       if (after && ['blocked', 'removed'].includes(after.state) && !require('node:fs').existsSync(asked)) {
         require('node:fs').writeFileSync(asked, new Date().toISOString());
-        engines.requestDefenderExclusion();
-        diag('antivirus blocked an engine: opened the Windows Security exclusion prompt');
+        if (await askDefender()) { engines.requestDefenderExclusion(); diag('antivirus blocked an engine: the user chose to open the Windows Security exclusion prompt'); }
       }
     }
   })().finally(() => { ensuring = null; });
 }
 handle('engine:install', () => ensureEngines('the user clicked Download'));
-handle('engine:allowDefender', () => engines.requestDefenderExclusion());
+function askDefender() {
+  return confirmNative('Let BEAM Miner\'s mining engines past Windows Security?',
+    `Antivirus often flags mining engines because malware misuses them. BEAM only installs them from their official releases and checks their SHA-256.\n\nThis opens a Windows prompt to exclude this folder from scanning:\n${path.join(runtimeDir(), 'engines')}\n\nFiles in that folder won't be scanned, so only allow it if you trust this app.`, 'Open the Windows prompt');
+}
+handle('engine:allowDefender', async () => { if (await askDefender()) return engines.requestDefenderExclusion(); return false; });
 const hugePagesMarker = () => path.join(dataDir, 'huge-pages-granted');
 handle('engine:hugePages', () => hugePagesStatus(hugePagesMarker()));
-handle('engine:enableHugePages', async () => { const r = await requestHugePages(hugePagesMarker()); diag(`huge pages request: ${r}`); return r; });
+handle('engine:enableHugePages', async () => {
+  if (!await confirmNative('Turn on huge pages?', 'Windows will ask for administrator permission once, to give your account the "Lock pages in memory" right. RandomX mining gets about 50% faster. Takes effect after you sign out and back in.', 'Continue')) return 'cancelled';
+  const r = await requestHugePages(hugePagesMarker()); diag(`huge pages request: ${r}`); return r; });
 handle('earnings:cached', () => settings.mining.address ? earnings.cached(settings.mining.address) : null);
 handle('earnings:refresh', () => { if (!settings.mining.address) throw new Error('Start mining once so the app knows your receiving address.'); return earnings.refresh(settings.mining.address); });
 // ---- BEAM Intelligence (Gemini, user's own key) ----
@@ -198,7 +228,7 @@ async function aiSnapshot() {
     hugePages: hugePagesStatus(hugePagesMarker()),
     // Other PCs in the user's BEAM account (names and what they mine; never addresses or keys).
     otherPCs: account?.status().joined ? [
-      ...account.status().peers.map(p => ({ name: p.name, online: p.online, mining: p.record?.now ?? null, hardware: p.record?.hardware ?? null, source: 'home network' })),
+      ...account.status().peers.map(p => ({ name: String(p.name).slice(0, 40), online: p.online, mining: p.record?.now ?? null, hardware: p.record?.hardware ?? null, source: 'home network' })),
       ...(lastPool?.workers ?? []).filter(w => w.worker.toLowerCase() !== ownWorker().toLowerCase()).map(w => ({ worker: w.worker, device: w.device, algo: w.algo, hashrate: w.hs, satsPerDay: w.sats, source: 'pool report' })),
     ] : 'no BEAM account on this PC',
   };
@@ -210,7 +240,9 @@ function checkProposal({ setting, value, reason }) {
   const v = n.value;
   try { config.applyPatch(settings, { [setting]: v }); } catch (err) { return { reason, error: err.message }; }
   const id = crypto.randomUUID();
-  proposals.set(id, { setting, value: v });
+  for (const [k, pr] of proposals) if (Date.now() - pr.at > 30 * 60 * 1000) proposals.delete(k);
+  if (proposals.size >= 50) proposals.delete(proposals.keys().next().value);
+  proposals.set(id, { setting, value: v, at: Date.now() });
   const label = { 'limits.cpuThreads': `Use ${v} CPU threads`, 'mining.useCpu': v ? 'Mine with the CPU' : 'Stop mining with the CPU',
     'mining.useGpu': v ? 'Mine with the GPU' : 'Stop mining with the GPU',
     'autoswitch.exclude': v ? `Auto-switch skips: ${String(v).split(',').join(', ')}` : 'Let the auto-switch use every algorithm again' }[setting];
@@ -226,7 +258,7 @@ handle('ai:ask', async ({ question, history }) => {
 });
 handle('ai:apply', id => {
   const p = proposals.get(id);
-  if (!p) throw new Error('That suggestion expired. Ask again.');
+  if (!p || Date.now() - p.at > 30 * 60 * 1000) { proposals.delete(id); throw new Error('That suggestion expired. Ask again.'); }
   settings = config.applyPatch(settings, { [p.setting]: p.value });
   config.save(configFile, settings);
   proposals.delete(id);
@@ -250,6 +282,9 @@ handle('miner:start', async args => {
 });
 async function startMining({ address, worker, useCpu, useGpu }) {
   if (!account?.status().joined) throw new Error('Sign in on the Account page first (once per PC).');
+  address = String(address || '').trim();
+  if (!coinFor(address)) throw new Error('That is not a valid BTC or XMR receiving address.');
+  await confirmPayout(address, 'You pressed Start with a different receiving address.');
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
   worker = cleanWorker(worker) || ownWorker();
   await ensureEngines('Start');
@@ -259,8 +294,8 @@ async function startMining({ address, worker, useCpu, useGpu }) {
   if (useGpu && cuda.state !== 'ready') throw new Error(cuda.message ?? 'Install the GPU engine first (Download button above).');
   settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null, 'mining.useCpu': Boolean(useCpu), 'mining.useGpu': Boolean(useGpu), 'mining.consented': true });
   config.save(configFile, settings);
-  const { recommendedLimits } = await getHardware();
-  const threads = settings.limits.cpuThreads ?? recommendedLimits.cpuThreads;
+  const { hw, recommendedLimits } = await getHardware();
+  const threads = Math.min(settings.limits.cpuThreads ?? recommendedLimits.cpuThreads, hw.cpu.threads || 1); // never more threads than the CPU has
   const run = (device, extra) => {
     miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, ...extra });
     miners[device].start({ address, worker, threads });
@@ -422,6 +457,7 @@ handle('account:status', async ({ quick } = {}) => {
 handle('account:join', async ({ address, password } = {}) => {
   address = String(address || '').trim();
   if (coinFor(address) !== 'BTC') throw new Error('Use the BTC receiving address you mine to (the same one on every PC).');
+  await confirmPayout(address, 'Signing in with this address makes it your payout address.');
   const s = account.join(address, password);
   settings = config.applyPatch(settings, { 'mining.address': address }); // the account address is the payout address
   config.save(configFile, settings);
@@ -481,7 +517,7 @@ app.whenReady().then(() => {
   secrets = createStore(path.join(dataDir, 'secrets.json'), safeStorage);
   advisor = createAdvisor({ dataDir, getKey: () => secrets.get('gemini') });
   account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(since), diag });
-  account.start();
+  try { account.start(); } catch (err) { diag(`account: couldn't start device linking (${err.message}); mining is unaffected`); }
   lockDownNetwork();
   createWindow();
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself

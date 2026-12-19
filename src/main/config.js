@@ -10,11 +10,9 @@ const fs = require('node:fs');
 // path -> rule. `def` is the default.
 const SCHEMA = {
   'firstRunComplete': { type: 'boolean', def: false },
-  'limits.cpuThreads': { type: 'int', min: 1, max: 1024, def: null, nullable: true }, // null = recommended
-  'limits.cpuMaxPercent': { type: 'int', min: 5, max: 100, def: 50 },
-  'limits.cpuMaxTempC': { type: 'int', min: 50, max: 100, def: 85 },
-  'limits.gpuMaxTempC': { type: 'int', min: 50, max: 95, def: 80 },
-  'limits.reserveRamMB': { type: 'int', min: 0, max: 1048576, def: 4096 },
+  'limits.cpuThreads': { type: 'int', min: 1, max: 1024, def: null, nullable: true }, // null = recommended; capped to the CPU's threads at Start
+  'limits.cpuMaxTempC': { type: 'int', min: 50, max: 95, def: 85 },
+  'limits.gpuMaxTempC': { type: 'int', min: 50, max: 90, def: 80 },
   'privacy.aiShareMiningData': { type: 'boolean', def: false },
   'autoswitch.exclude': { type: 'string', maxLength: 300, def: null, nullable: true }, // comma-separated algorithms the auto-switch skips
   'startup.launchOnLogin': { type: 'boolean', def: false },

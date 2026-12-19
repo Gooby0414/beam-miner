@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.5.2
+- Security fixes from an internal review (no known exploitation; nothing was released publicly before them):
+  - Linking PCs (protocol v2): stronger password stretching, 12+ character passwords, rotating network tags, replay protection, home-network-only connections, size and count limits, and everything another PC sends is checked and trimmed. A removed PC's id can no longer point outside the app's own folder.
+  - Changing the payout address now always needs a Windows confirmation showing the full address; the page itself can't change it.
+  - Windows dialogs before the Windows Security exclusion prompt and the huge-pages admin prompt.
+  - Downloaded updates are re-checked right before they run, and kept in the app's own folder.
+  - Pool and price answers are sanity-checked (size, NaN, impossible amounts) before they reach the auto-switch or the never-goes-down lifetime total.
+  - Damaged settings, key and earnings files are kept as `.corrupt-<time>` copies instead of being overwritten.
+  - AI suggestions expire after 30 minutes; text from other PCs is treated as data, not instructions.
+  - The packaged app can't be run as plain Node or with injected Node options.
+- Linking other PCs is on by default again (switch it off per PC on the Account page). PCs signed in before 0.5.2 keep mining and stay signed in, but need to sign in again to link.
+- CPU threads are capped to what the CPU has; temperature limits capped at 95 °C (CPU) and 90 °C (GPU). Removed the unused "max CPU %" and "RAM kept free" settings.
+
 ## 0.5.1
 - Sign in once: the first time you open BEAM Miner it asks for your BTC receiving address and a password, then remembers this PC. Mining and the rest of the app unlock after that; signing out stops mining.
 - Linking other PCs is now off by default (Account → Link my other PCs, beta). While it's off, BEAM Miner opens no network ports and Windows doesn't ask about network access.
