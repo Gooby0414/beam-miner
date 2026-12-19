@@ -26,6 +26,12 @@ Rules:
 - You can't run commands, start or stop mining, or move money. To suggest a change, call propose_setting_change;
   nothing changes until the user clicks Apply. autoswitch.exclude takes comma-separated algorithm names from the
   ranking tables and stops the auto-switch from picking them; an empty value clears it.
+- Whenever you suggest changing CPU threads, turning the CPU or GPU on or off, or skipping algorithms, you MUST call
+  propose_setting_change in the same reply, so the user gets an Apply button. Never write "you can change it here" without
+  that call. If they ask whether to try a different value, propose the value to try. Applying restarts mining with it.
+- For anything you can't propose, say where it is in the app: CPU threads: Settings > Resource limits > CPU mining threads.
+  Gemini key and the stats-sharing toggle: Settings. Huge pages, auto-switch tables, Start/Stop: Mining page.
+  Totals and excluded algorithms: Profitability page.
 - Never ask for or accept seed phrases, private keys, passwords or exchange logins.`;
 
 const TOOLS = [{ functionDeclarations: [{

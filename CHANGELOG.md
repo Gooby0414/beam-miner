@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.3.3
+- BEAM Intelligence attaches an Apply button when it suggests a change, instead of only saying "you can change it here". When it can't, it says exactly where the setting is.
+- Applying a CPU threads or CPU/GPU on-off suggestion while mining restarts mining with it right away, so you can see the effect.
+
 ## 0.3.2
 - Fixed: BEAM Intelligence failed with "v.split is not a function" whenever it suggested a CPU-threads change. A suggestion that can't be shown no longer hides the answer.
 

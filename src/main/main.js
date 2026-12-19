@@ -181,7 +181,7 @@ function checkProposal({ setting, value, reason }) {
   const label = { 'limits.cpuThreads': `Use ${v} CPU threads`, 'mining.useCpu': v ? 'Mine with the CPU' : 'Stop mining with the CPU',
     'mining.useGpu': v ? 'Mine with the GPU' : 'Stop mining with the GPU',
     'autoswitch.exclude': v ? `Auto-switch skips: ${String(v).split(',').join(', ')}` : 'Let the auto-switch use every algorithm again' }[setting];
-  return { id, label, reason, when: setting === 'autoswitch.exclude' ? 'Takes effect within a minute.' : 'Takes effect next time you press Start.' };
+  return { id, label, reason, when: setting === 'autoswitch.exclude' ? 'Takes effect within a minute.' : isMining() ? 'Mining restarts with it right away.' : 'Takes effect next time you press Start.' };
 }
 handle('ai:status', () => ({ hasKey: secrets.has('gemini'), consent: settings.privacy.aiShareMiningData, ...advisor.status() }));
 handle('ai:ask', async ({ question, history }) => {
@@ -199,6 +199,12 @@ handle('ai:apply', id => {
   proposals.delete(id);
   if (p.setting === 'autoswitch.exclude') for (const d of ['cpu', 'gpu']) if (autoPlans[d]) autoPlans[d].nextCheckAt = 0;
   diag(`AI suggestion applied by the user: ${p.setting}`);
+  if (p.setting !== 'autoswitch.exclude' && isMining()) { // restart so the user sees the effect now
+    const m = settings.mining;
+    stopAll();
+    setTimeout(() => startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu })
+      .catch(err => diag(`restart after AI suggestion failed: ${err.message}`)), 4000);
+  }
   return settings;
 });
 
