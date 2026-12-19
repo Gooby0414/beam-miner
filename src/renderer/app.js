@@ -273,6 +273,12 @@ function renderMining({ cpu, gpu, plans }) {
   $('#d-mining').className = `value ${on ? 'ok-v' : 'muted-v'}`;
   $('#d-mining-sub').textContent = on ? [cpu.running && 'CPU', gpu.running && 'GPU'].filter(Boolean).join(' + ') : 'Start from the Mining page';
   $('#d-hash').textContent = on ? parts.join(' + ') : '—';
+  // This PC's pay rate right now: the auto-switch's measured speed x zpool's 24 h payouts, after fees.
+  const est = ['cpu', 'gpu'].filter(d => ({ cpu, gpu })[d].running && LAST_PLANS[d])
+    .reduce((t, d) => t + (LAST_PLANS[d].ranking.find(x => x.algo === LAST_PLANS[d].algo)?.btcPerDay ?? 0), 0);
+  $('#d-est').textContent = on && est ? `${Math.round(est * 1e8)} sats/day` : '—';
+  $('#d-est').className = `value ${on && est ? '' : 'muted-v'}`;
+  $('#d-est-sub').textContent = !on ? 'Not mining' : est ? `${LAST_EARN?.usd ? `≈ $${(est * LAST_EARN.usd).toFixed(2)}/day · ` : ''}estimate, not money earned` : 'Measuring this PC first…';
   $('#d-hash-sub').textContent = on ? `${(cpu.stats?.sharesGood ?? 0) + (gpu.stats?.sharesGood ?? 0)} accepted shares` : 'No engine running';
   if ($('#page-mining').hidden) return;
   $('#mine-start').hidden = on;
@@ -311,6 +317,8 @@ function renderEarnings(e) {
   if (!e) return;
   LAST_EARN = e;
   const c = e.coin;
+  $('#d-conf').textContent = coinAmt(e.lifetime, c); $('#d-conf').className = 'value';
+  $('#d-conf-sub').textContent = `${e.usd ? `${usdAmt(e.lifetime, e.usd)} · ` : ''}confirmed by the pools${e.unconfirmed ? `, + ${coinAmt(e.unconfirmed, c)} on the way` : ''}`;
   $('#earn-life').textContent = coinAmt(e.lifetime, c); $('#earn-life-usd').textContent = usdAmt(e.lifetime, e.usd) + (e.unconfirmed ? ` · + ${coinAmt(e.unconfirmed, c)} being confirmed` : '');
   $('#earn-pending').textContent = coinAmt(e.pending, c); $('#earn-pending-usd').textContent = usdAmt(e.pending, e.usd);
   $('#earn-paid').textContent = coinAmt(e.paid, c); $('#earn-paid-usd').textContent = usdAmt(e.paid, e.usd);
@@ -322,7 +330,7 @@ function renderEarnings(e) {
 }
 async function refreshEarnings() {
   try { renderEarnings(await window.beam.refreshEarnings()); }
-  catch (err) { $('#earn-detail').textContent = ipcMsg(err); }
+  catch (err) { $('#earn-detail').textContent = ipcMsg(err); if (!LAST_EARN) $('#d-conf-sub').textContent = 'Start mining once to see it'; }
 }
 
 // ---------- Profitability ----------

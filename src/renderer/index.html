@@ -49,8 +49,8 @@
         <div class="grid g4">
           <div class="card stat"><div class="label">Mining</div><div class="value muted-v" id="d-mining">Idle</div><div class="sub" id="d-mining-sub"><a href="#mining">Start from the Mining page</a></div></div>
           <div class="card stat"><div class="label">Hashrate</div><div class="value muted-v" id="d-hash">—</div><div class="sub" id="d-hash-sub">No engine running</div></div>
-          <div class="card stat"><div class="label">Estimated revenue</div><div class="value muted-v">—</div><div class="sub">Estimate, never money earned · Phase 3</div></div>
-          <div class="card stat"><div class="label">Confirmed rewards</div><div class="value muted-v">—</div><div class="sub">From pool APIs · Phase 4</div></div>
+          <div class="card stat"><div class="label">Estimated revenue</div><div class="value muted-v" id="d-est">—</div><div class="sub" id="d-est-sub">Not mining</div></div>
+          <div class="card stat"><div class="label">Confirmed rewards</div><div class="value muted-v" id="d-conf">—</div><div class="sub" id="d-conf-sub">Checking the pools…</div></div>
         </div>
 
         <div class="grid g3">
@@ -71,24 +71,9 @@
           </div>
         </div>
 
-        <div class="grid g2">
-          <div class="card">
-            <h3>Recommendations</h3>
-            <ul id="dash-recs" class="recs"></ul>
-          </div>
-          <div class="card">
-            <h3>Build status</h3>
-            <ul class="checklist">
-              <li class="done">Hardware detection and live monitoring</li>
-              <li class="done">Safe default limits and settings</li>
-              <li class="done">Encrypted API key storage (Windows DPAPI)</li>
-              <li class="done">Network lockdown with a visible connection log</li>
-              <li class="done">CPU and NVIDIA GPU mining with verified engines</li>
-              <li class="done">Profitability auto-switching to the best-paying BTC algorithm</li>
-              <li class="done">BEAM Intelligence (Gemini, your own key)</li>
-              <li class="done">BTC payouts to your Robinhood address, with typo-proof checksum checks</li>
-            </ul>
-          </div>
+        <div class="card">
+          <h3>For this PC</h3>
+          <ul id="dash-recs" class="recs"></ul>
         </div>
       </section>
 
@@ -158,7 +143,7 @@
           </div>
           <div class="card">
             <h3>Gemini API key (optional)</h3>
-            <p class="muted small">Powers BEAM Intelligence from Phase 3. Mining works without it. Use your own key from Google AI Studio. It is encrypted with Windows DPAPI and only this Windows account can read it.</p>
+            <p class="muted small">Powers BEAM Intelligence. Mining works without it. Use your own key from Google AI Studio. It is encrypted with Windows DPAPI and only this Windows account can read it.</p>
             <div class="key-status" id="key-status">—</div>
             <form id="key-form" class="form">
               <label>API key <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>

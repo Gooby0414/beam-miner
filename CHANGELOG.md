@@ -2,6 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.5.3
+- Dashboard: Estimated revenue (this PC's pay rate right now) and Confirmed rewards (lifetime, from the pools) now show real numbers. Removed the Build status card; recommendations are now short per-PC tips.
+
 ## 0.5.2
 - Security fixes from an internal review (no known exploitation; nothing was released publicly before them):
   - Linking PCs (protocol v2): stronger password stretching, 12+ character passwords, rotating network tags, replay protection, home-network-only connections, size and count limits, and everything another PC sends is checked and trimmed. A removed PC's id can no longer point outside the app's own folder.

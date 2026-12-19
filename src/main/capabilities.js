@@ -111,11 +111,11 @@ function recommendations(hw, caps) {
   const cpuOk = ok.find(c => c.algorithm === 'randomx');
   if (cpuOk) {
     const lim = defaultLimits(hw);
-    out.push(`${hw.cpu?.brand ?? 'Your CPU'}: can mine Monero (XMR), which uses the RandomX algorithm, the best fit for CPUs. Suggested start: ${lim.cpuThreads} of ${hw.cpu?.threads} threads so the PC stays responsive.`);
+    out.push(`${hw.cpu?.brand ?? 'Your CPU'}: CPU mining supported. Suggested: ${lim.cpuThreads} of ${hw.cpu?.threads} threads so the PC stays responsive (Settings, Resource limits).`);
   }
   for (const gpu of hw.gpus ?? []) {
     const g = ok.filter(c => c.deviceName === gpu.name && c.device === `GPU ${gpu.index}`);
-    if (g.length) out.push(`${gpu.name}: compatible with ${g.map(c => c.name).join(', ')}. GPU mining is often unprofitable after electricity; Phase 3 will compare real net returns.`);
+    if (g.length) out.push(`${gpu.name}: GPU mining supported (${g.map(c => c.name).join(', ')}). The auto-switch picks the best-paying algorithm; estimates don't subtract electricity.`);
     else out.push(`${gpu.name}: no supported GPU workload yet. You can still use CPU mining and every other part of the app.`);
   }
   if (!hw.gpus?.length) out.push('No dedicated GPU detected. CPU-only mining is fully supported.');
