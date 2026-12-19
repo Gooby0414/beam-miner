@@ -289,8 +289,8 @@
       </section>
       <section id="page-account" class="page" hidden>
         <div class="card" id="acct-out">
-          <h3>BEAM account</h3>
-          <p class="muted">See every PC you mine on, from any of them. Your account is your BTC receiving address plus a password you choose. There's no sign-up and no BEAM server: use the same address and password on each PC.</p>
+          <h3>Sign in to BEAM Miner</h3>
+          <p class="muted">Your account is the BTC receiving address you get paid to, plus a password you choose. You only do this once: BEAM Miner remembers this PC, so you won't be asked again unless you sign out. There's no sign-up form and no BEAM server.</p>
           <form id="acct-form" class="form" autocomplete="off">
             <label>BTC receiving address <input type="text" name="address" spellcheck="false" required></label>
             <label>Password (8+ characters) <input type="password" name="password" minlength="8" required></label>
@@ -299,21 +299,25 @@
           </form>
           <ul class="muted small acct-facts">
             <li>Your password never leaves this PC. It's turned into an encryption key, kept with Windows encryption like your Gemini key.</li>
-            <li>PCs on the same home network share temperatures, history and details with each other, encrypted with that key. A PC without your password can't read any of it or join.</li>
-            <li>PCs anywhere else still show up, from what the pools report for your address: speed, algorithm and pay.</li>
+            <li>Your mining pays to this address. It's checked for typos before anything starts.</li>
+            <li>Use a BTC address you control, like the receiving address in Robinhood or any Bitcoin wallet. Never type a seed phrase or wallet password here or anywhere in BEAM Miner.</li>
             <li>Honest limit: pools publish speed and earnings for any address, so anyone who knows your address can see those on the pools' own sites. No app can hide that part.</li>
-            <li>Forgot the password? Sign out and sign in again with a new one on each PC. Your earnings are at the pools and are never affected.</li>
-            <li>The first time, Windows may ask whether BEAM Miner can use your network. Allow it on private networks so your PCs can find each other.</li>
+            <li>Forgot the password? Sign out and sign in again with a new one. Your earnings are at the pools and are never affected.</li>
           </ul>
         </div>
         <div id="acct-in" hidden>
           <div class="card">
-            <h3>Your PCs</h3>
+            <h3>Signed in</h3>
             <p class="muted small" id="acct-who"></p>
             <p class="small warn-v" id="acct-warn" hidden></p>
             <table class="plan-table"><thead><tr><th>PC</th><th>Seen through</th><th>CPU</th><th>GPU</th><th>Pays</th><th>Last seen</th><th></th></tr></thead><tbody id="acct-pcs"></tbody></table>
             <p class="muted small" id="acct-pool-note"></p>
             <div class="form-actions"><button class="btn" id="acct-leave">Sign out on this PC</button></div>
+          </div>
+          <div class="card">
+            <h3>Link my other PCs <span class="tag plain">Beta</span></h3>
+            <p class="muted small">Off by default. Turn it on, on each PC, to see them all here, in Profitability and in Analytics. PCs on the same home network share live status, temperatures and history, encrypted with your password; a PC without it can't read anything or join. Windows will ask once whether BEAM Miner can use your network: allow it on private networks. While it's off, this PC opens no network ports.</p>
+            <form class="form"><label class="toggle"><input type="checkbox" id="acct-lan"> <span>Link my other PCs on this network</span></label></form>
           </div>
           <div class="card" id="acct-blocked-card" hidden><h3>Removed PCs</h3><p class="muted small">These PCs know your password but you removed them here, so this PC ignores them.</p><ul id="acct-blocked"></ul></div>
         </div>

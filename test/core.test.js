@@ -413,3 +413,21 @@ test('account: sealed messages need the same address and password', () => {
   assert.equal(open(deriveKey(a, 'correct horsf'), seal(k, { x: 1 })), null);
   assert.equal(open(deriveKey('1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', 'correct horse'), seal(k, { x: 1 })), null);
 });
+
+test('account: signed in but not linked opens no ports; linking is opt-in', async () => {
+  const { createAccount } = require('../src/main/account');
+  const mem = {}; const secrets = { get: k => mem[k] ?? null, set: (k, v) => { mem[k] = v; }, clear: k => { delete mem[k]; } };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-acct-'));
+  const a = createAccount({ dataDir, secrets, getRecord: () => ({ name: 'T' }), readOwnHistory: () => [], diag: () => {}, bindHost: '127.0.0.1', udpPort: 0 });
+  const s = a.join('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 'password123');
+  assert.equal(s.joined, true); assert.equal(s.lan, false); assert.equal(a.port, null);
+  a.setLan(true);
+  await new Promise(r => setTimeout(r, 100));
+  assert.ok(a.port > 0);
+  a.setLan(false); assert.equal(a.port, null);
+  // remembered across restarts: a new instance on the same folder is still signed in, still unlinked
+  const b = createAccount({ dataDir, secrets, getRecord: () => ({ name: 'T' }), readOwnHistory: () => [], diag: () => {}, bindHost: '127.0.0.1', udpPort: 0 });
+  b.start(); assert.equal(b.status().joined, true); assert.equal(b.port, null);
+  a.leave();
+  b.stop();
+});

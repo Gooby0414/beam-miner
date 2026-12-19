@@ -140,11 +140,12 @@ function createAccount(opts) {
     p.ack = Math.max(p.ack || 0, Number(reply.have) || 0);
     save();
   }
-  const pushAll = () => Promise.allSettled(Object.keys(state?.peers || {}).map(id => push(id).catch(err => diag(`account: sync to ${state.peers[id]?.name || id} failed: ${err.message}`))));
+  const pushAll = () => !server ? Promise.resolve([]) : Promise.allSettled(Object.keys(state?.peers || {}).map(id => push(id).catch(err => diag(`account: sync to ${state.peers[id]?.name || id} failed: ${err.message}`))));
 
   // ---- Lifecycle ----
+  // Network linking is opt-in (state.lan): a signed-in PC with it off opens no ports and sends nothing on the network.
   function start() {
-    if (!loadKey() || server) return;
+    if (!loadKey() || server || !state?.lan) return;
     server = http.createServer((req, res) => {
       if (req.method !== 'POST' || req.url !== '/v1/sync') { res.writeHead(404).end(); return; }
       const chunks = []; let size = 0;
@@ -175,7 +176,7 @@ function createAccount(opts) {
     const k = deriveKey(address, password);
     stop();
     if (state?.address !== address || secrets.get('accountKey') !== k.toString('hex')) {
-      state = { address, joinedAt: new Date().toISOString(), blocked: [], peers: {} }; // a different account: forget old PCs
+      state = { address, joinedAt: new Date().toISOString(), blocked: [], peers: {}, lan: false }; // a different account: forget old PCs
       fs.rmSync(peerDir, { recursive: true, force: true }); histories.clear();
     }
     secrets.set('accountKey', k.toString('hex'));
@@ -199,6 +200,11 @@ function createAccount(opts) {
     try { fs.rmSync(path.join(peerDir, `${id}.jsonl`)); } catch { /* none */ }
     save();
   }
+  function setLan(on) {
+    if (!state) return;
+    state.lan = Boolean(on); save();
+    if (state.lan) start(); else stop();
+  }
   function unblock(id) { if (state) { state.blocked = state.blocked.filter(x => x !== id); save(); } }
 
   function status() {
@@ -206,7 +212,7 @@ function createAccount(opts) {
     const now = Date.now();
     for (const [ip, t] of strangers) if (now - t > 10 * 60 * 1000) strangers.delete(ip);
     return {
-      joined: Boolean(key), address: state.address, joinedAt: state.joinedAt, listening: Boolean(port), blocked: state.blocked,
+      joined: Boolean(key), address: state.address, joinedAt: state.joinedAt, lan: Boolean(state.lan), listening: Boolean(port), blocked: state.blocked,
       strangers: strangers.size,
       peers: Object.entries(state.peers).map(([id, p]) => ({ id, name: p.record?.name || p.name || 'Unnamed PC', online: now - (p.seen || 0) < ONLINE_MS,
         seen: p.seen || null, joinedAt: p.joinedAt, record: p.record || null })),
@@ -214,7 +220,7 @@ function createAccount(opts) {
   }
   const peerHistory = (id, sinceMs) => historyOf(id).read(sinceMs);
 
-  return { join, leave, start, stop, status, block, unblock, pushAll, announce, peerHistory, get port() { return port; } };
+  return { join, leave, start, stop, status, block, unblock, setLan, pushAll, announce, peerHistory, get port() { return port; } };
 }
 
 module.exports = { createAccount, deriveKey, seal, open, UDP_PORT };

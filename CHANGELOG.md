@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.5.1
+- Sign in once: the first time you open BEAM Miner it asks for your BTC receiving address and a password, then remembers this PC. Mining and the rest of the app unlock after that; signing out stops mining.
+- Linking other PCs is now off by default (Account → Link my other PCs, beta). While it's off, BEAM Miner opens no network ports and Windows doesn't ask about network access.
+
 ## 0.5.0
 - New Account page: sign in with your BTC receiving address plus a password you choose, on every PC you mine on, and see them all from any of them. No sign-up and no BEAM server; the password never leaves the PC (it becomes an encryption key stored with Windows encryption).
 - PCs on the same home network find each other and share live status, temperatures and history, encrypted (AES-256-GCM) with that key. A PC that doesn't know the password can't read it or join, and is flagged. Remove a PC per device.

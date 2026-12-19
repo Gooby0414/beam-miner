@@ -60,8 +60,15 @@ function buildNav() {
   }
 }
 
+let SIGNED_IN = null; // null until checked; false = only the sign-in page is reachable
+function setSignedIn(on) {
+  SIGNED_IN = on;
+  document.body.classList.toggle('gated', !on);
+  showPage();
+}
+
 function showPage() {
-  const id = location.hash.slice(1) || 'dashboard';
+  const id = SIGNED_IN === false ? 'account' : location.hash.slice(1) || 'dashboard';
   document.querySelectorAll('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.page === id));
   document.querySelectorAll('.page').forEach(p => { p.hidden = true; });
   const label = NAV.flatMap(g => g[1]).find(([k]) => k === id)?.[1] ?? 'Dashboard';
@@ -343,6 +350,7 @@ async function refreshAccount() {
 
 async function renderAccount() {
   const a = await refreshAccount();
+  if (a.joined !== SIGNED_IN) { setSignedIn(a.joined); return; }
   $('#acct-out').hidden = a.joined; $('#acct-in').hidden = !a.joined;
   if (!a.joined) { if (a.address && !$('#acct-form').address.value) $('#acct-form').address.value = a.address; return; }
   $('#acct-who').textContent = `Signed in as ${a.address.slice(0, 8)}…${a.address.slice(-6)}. This PC is "${a.me.name}", mining as worker "${a.me.worker}" (change the name in Settings).`;
@@ -350,7 +358,8 @@ async function renderAccount() {
   if (a.strangers) warn.push(`A PC on your network uses this address with a different password, so it can't sync. Sign in there again with the same password.`);
   const names = [a.me.worker, ...a.peers.map(p => p.record?.worker).filter(Boolean)].map(w => w.toLowerCase());
   if (new Set(names).size < names.length) warn.push('Two of your PCs use the same worker name, so the pools count them as one. Give each PC its own name in Settings.');
-  if (!a.listening) warn.push('This PC is not listening for your other PCs yet. If Windows asked about network access, allow BEAM Miner on private networks.');
+  $('#acct-lan').checked = a.lan;
+  if (a.lan && !a.listening) warn.push('This PC is not listening for your other PCs yet. If Windows asked about network access, allow BEAM Miner on private networks.');
   $('#acct-warn').hidden = !warn.length; $('#acct-warn').textContent = warn.join(' ');
   const dev = n => (n ? `${n.algo ?? '—'} · ${fmtHr(n.hs)}` : 'off');
   const pays = (...ns) => { const v = ns.reduce((t, n) => t + (n?.sats ?? 0), 0); return v ? `${Math.round(v)} sats/day` : '—'; };
@@ -373,6 +382,7 @@ async function renderAccount() {
       el('td', { text: pays(d.cpu, d.gpu) }), el('td', { text: ago(a.pool.at) }), el('td')));
   }
   $('#acct-pcs').replaceChildren(...rows);
+  $('#acct-pool-note').hidden = !Object.keys(poolOnly).length && !a.pool?.errors?.length;
   $('#acct-pool-note').textContent = `"Pool report only" means the pools see that worker mining to your address but it isn't on this PC's network (or isn't signed in), so there are no temperatures or history for it. Pool speeds are estimates from shares and jump around.${a.pool?.errors?.length ? ` Couldn't reach: ${a.pool.errors.join('; ')}.` : ''}`;
   $('#acct-blocked-card').hidden = !a.blocked.length;
   $('#acct-blocked').replaceChildren(...a.blocked.map(id => { const b = el('button', { class: 'btn', text: 'Let back in' }); b.addEventListener('click', async () => { await window.beam.accountUnblock(id); renderAccount(); }); return el('li', {}, `${id.slice(0, 8)}… `, b); }));
@@ -384,12 +394,19 @@ function wireAccount() {
     const f = ev.target;
     if (f.password.value !== f.confirm.value) { $('#acct-msg').textContent = "The passwords don't match."; return; }
     $('#acct-msg').textContent = 'Signing in…';
-    try { await window.beam.accountJoin(f.address.value.trim(), f.password.value); f.password.value = f.confirm.value = ''; $('#acct-msg').textContent = ''; renderAccount(); }
+    try {
+      await window.beam.accountJoin(f.address.value.trim(), f.password.value);
+      f.password.value = f.confirm.value = ''; $('#acct-msg').textContent = '';
+      CONFIG = await window.beam.getConfig(); fillSettings(); renderDevice();
+      $('#mine-form').address.value = CONFIG.mining.address ?? ''; refreshEarnings();
+      location.hash = '#dashboard'; setSignedIn(true);
+    }
     catch (err) { $('#acct-msg').textContent = ipcMsg(err); }
   });
+  $('#acct-lan').addEventListener('change', async ev => { await window.beam.accountLan(ev.target.checked); renderAccount(); });
   $('#acct-leave').addEventListener('click', async () => {
-    if (!confirm('Sign out on this PC? Synced history from your other PCs is deleted here. Your earnings and this PC\'s own history are kept.')) return;
-    await window.beam.accountLeave(); renderAccount();
+    if (!confirm('Sign out on this PC? Mining stops until you sign in again. Your earnings at the pools and this PC\'s own history are kept.')) return;
+    await window.beam.accountLeave(); setSignedIn(false);
   });
   setInterval(async () => {
     if (!$('#page-account').hidden) renderAccount();
@@ -828,6 +845,8 @@ function renderUpdate(u) {
 async function boot() {
   buildNav();
   window.addEventListener('hashchange', showPage);
+  try { SIGNED_IN = (await window.beam.accountStatus(true)).joined; } catch { SIGNED_IN = false; }
+  document.body.classList.toggle('gated', !SIGNED_IN);
   showPage();
   wireSettings();
 

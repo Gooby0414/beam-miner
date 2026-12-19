@@ -7,9 +7,10 @@ const call = channel => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('beam', {
   history: hours => ipcRenderer.invoke('history:get', hours),
-  accountStatus: () => ipcRenderer.invoke('account:status'),
+  accountStatus: quick => ipcRenderer.invoke('account:status', { quick: Boolean(quick) }),
   accountJoin: (address, password) => ipcRenderer.invoke('account:join', { address, password }),
   accountLeave: () => ipcRenderer.invoke('account:leave'),
+  accountLan: on => ipcRenderer.invoke('account:lan', on),
   accountBlock: id => ipcRenderer.invoke('account:block', id),
   accountUnblock: id => ipcRenderer.invoke('account:unblock', id),
   appInfo: call('app:info'),

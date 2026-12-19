@@ -249,6 +249,7 @@ handle('miner:start', async args => {
   return r;
 });
 async function startMining({ address, worker, useCpu, useGpu }) {
+  if (!account?.status().joined) throw new Error('Sign in on the Account page first (once per PC).');
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
   worker = cleanWorker(worker) || ownWorker();
   await ensureEngines('Start');
@@ -413,20 +414,28 @@ async function refreshPool() {
   return lastPool;
 }
 
-handle('account:status', async () => {
+handle('account:status', async ({ quick } = {}) => {
   const s = account.status();
-  if (s.joined && (!lastPool || Date.now() - lastPool.at > 4 * 60 * 1000)) await refreshPool().catch(err => diag(`pool workers: ${err.message}`));
+  if (!quick && s.joined && (!lastPool || Date.now() - lastPool.at > 4 * 60 * 1000)) await refreshPool().catch(err => diag(`pool workers: ${err.message}`));
   return { ...s, me: accountRecord(), pool: s.joined ? lastPool : null, address: s.address ?? settings.mining.address ?? null };
 });
 handle('account:join', async ({ address, password } = {}) => {
   address = String(address || '').trim();
   if (coinFor(address) !== 'BTC') throw new Error('Use the BTC receiving address you mine to (the same one on every PC).');
   const s = account.join(address, password);
-  diag('account: joined on this PC');
+  settings = config.applyPatch(settings, { 'mining.address': address }); // the account address is the payout address
+  config.save(configFile, settings);
+  diag('account: signed in on this PC');
   refreshPool().catch(() => {});
   return s;
 });
-handle('account:leave', () => { account.leave(); lastPool = null; diag('account: left on this PC'); return account.status(); });
+handle('account:leave', async () => {
+  await stopAll(); // no account, no mining
+  settings = config.applyPatch(settings, { 'mining.running': false }); config.save(configFile, settings);
+  account.leave(); lastPool = null; diag('account: signed out on this PC');
+  return account.status();
+});
+handle('account:lan', on => { account.setLan(Boolean(on)); diag(`account: linking other PCs on this network ${on ? 'on' : 'off'}`); return account.status(); });
 handle('account:block', id => { account.block(String(id)); return account.status(); });
 handle('account:unblock', id => { account.unblock(String(id)); return account.status(); });
 

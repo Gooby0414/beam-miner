@@ -143,6 +143,9 @@ input:focus-visible, .btn:focus-visible, .nav-item:focus-visible { outline: 2px 
 .an-pc { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
 .an-pc select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 7px; padding: 7px 10px; font: inherit; }
 #page-account .card { margin-bottom: 16px; }
+body.gated #nav { display: none; }
+body.gated .sidebar-foot::before { content: 'Sign in to get started.'; display: block; color: var(--text); margin-bottom: 8px; }
+#acct-out > .muted { margin-bottom: 16px; }
 .acct-facts { margin: 16px 0 0; padding-left: 18px; line-height: 1.6; }
 .warn-v { color: var(--warn); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--dim); }
