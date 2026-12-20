@@ -1,4 +1,4 @@
-# BEAM Miner v0.6.1 launch kit
+# BEAM Miner v0.6.2 launch kit
 
 Everything needed to put the Windows release on beamportal.dev. Copy the sections you need.
 This release is advertised as **single-device accounts**. Linking several PCs exists in the app as a beta (on by default, can be switched off) and is not advertised yet.
@@ -7,22 +7,22 @@ This release is advertised as **single-device accounts**. Linking several PCs ex
 
 ## 1. Download links
 
-The GitHub release `v0.6.1` is published (2026-12-19).
+The GitHub release `v0.6.2` is published (2026-12-19).
 
 | What | Link | Size |
 |---|---|---|
 | **One-click download (always latest)** | https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-Setup.exe | 116 MB |
-| Windows installer (recommended) | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.1/BEAM-Miner-0.6.1-setup.exe | 116 MB |
-| Windows portable (no install) | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.1/BEAM-Miner-0.6.1-portable.exe | 106 MB |
-| Checksums | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.1/SHA256SUMS.txt | |
-| Signature | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.1/SHA256SUMS.txt.sig | |
+| Windows installer (recommended) | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.2/BEAM-Miner-0.6.2-setup.exe | 116 MB |
+| Windows portable (no install) | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.2/BEAM-Miner-0.6.2-portable.exe | 106 MB |
+| Checksums | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.2/SHA256SUMS.txt | |
+| Signature | https://github.com/Gooby0414/beam-miner/releases/download/v0.6.2/SHA256SUMS.txt.sig | |
 | Always-latest page | https://github.com/Gooby0414/beam-miner/releases/latest | |
 | Source code | https://github.com/Gooby0414/beam-miner | |
 
 SHA-256:
 ```
-55fcf8e6040b50f5b4a124d8e5c2913322fba76e5f38b81923910c511752adff  BEAM-Miner-0.6.1-setup.exe
-70b30edfeb427600ab851396e2f9ee4db2ca5f1f7a886557ca2057add419a531  BEAM-Miner-0.6.1-portable.exe
+14b849304778f09155a953639631cb27f2ecf8aa53fb3c0ce260ac0ab4000b30  BEAM-Miner-0.6.2-setup.exe
+171c2c4464ee558a2462db3e923666fb48da299abbc2c400151e991ed1b8c813  BEAM-Miner-0.6.2-portable.exe
 ```
 
 The site's Download button uses the one-click link above, so it never needs editing. Every future release must also upload a copy of the installer named `BEAM-Miner-Setup.exe`, or that link breaks. Installed copies update themselves.
@@ -98,7 +98,7 @@ Windows 10 or 11 (64-bit). Any modern CPU. An NVIDIA GPU is optional. About 600 
 
 ## 3. Release notes (paste into the GitHub release)
 
-**BEAM Miner 0.6.1: public preview for Windows**
+**BEAM Miner 0.6.2: public preview for Windows**
 
 Free, open-source Windows crypto miner. It auto-switches to the best-paying algorithm and pays BTC to your own receiving address. 0% developer fee.
 
@@ -110,7 +110,7 @@ What's in it:
 - BEAM Intelligence (optional, your own Gemini key; never changes settings without your click)
 - Safe defaults, a live network log, and signed self-updates
 
-Downloads: use `BEAM-Miner-0.6.1-setup.exe` (or the portable `.exe`). Check them against `SHA256SUMS.txt`, which is signed with BEAM's Ed25519 key (`SHA256SUMS.txt.sig`; public key `release-key.pub.pem` in the repo).
+Downloads: use `BEAM-Miner-0.6.2-setup.exe` (or the portable `.exe`). Check them against `SHA256SUMS.txt`, which is signed with BEAM's Ed25519 key (`SHA256SUMS.txt.sig`; public key `release-key.pub.pem` in the repo).
 
 Not code-signed yet: on first launch Windows SmartScreen shows a warning. Click More info → Run anyway.
 
@@ -141,5 +141,5 @@ Longer:
 
 From `Projects\BeamMiner`, after `npm run ship`:
 ```
-gh release create v0.6.1 dist/BEAM-Miner-0.6.1-setup.exe dist/BEAM-Miner-0.6.1-portable.exe dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig --repo Gooby0414/beam-miner --title "BEAM Miner 0.6.1" --notes-file docs/release-notes-0.6.1.md
+gh release create v0.6.2 dist/BEAM-Miner-0.6.2-setup.exe dist/BEAM-Miner-0.6.2-portable.exe dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig --repo Gooby0414/beam-miner --title "BEAM Miner 0.6.2" --notes-file docs/release-notes-0.6.2.md
 ```

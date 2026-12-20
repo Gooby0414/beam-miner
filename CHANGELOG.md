@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.2 (Windows and macOS)
+- Updates now install while mining (a short restart, then mining resumes). Before, a PC that mined nonstop never restarted and so stayed on an old version.
+- The Gemini key has its own timestamp: changing a setting on a PC without a key no longer removes the key from your other PCs.
+- Settings re-reads the key status and shared settings each time you open it, so a key from another PC shows up without restarting.
+
 ## 0.6.1 (Windows and macOS)
 - One account, one set of settings: your Gemini key and BEAM Intelligence's permission to read mining stats (plus temperature limits, skipped algorithms, notifications, auto-update and open-at-login) are shared by every PC signed in to the same account. Newest change wins. The key travels encrypted with your account password and is stored with each PC's own Windows/Keychain encryption. CPU threads and the PC's name stay per PC.
 - Laptops: mining used to pause silently on battery (0 H/s). The app now says "Paused: on battery power", and Settings has "Keep mining on battery power" (off by default).

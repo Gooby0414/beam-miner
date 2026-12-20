@@ -523,15 +523,18 @@ test('account: shared settings and Gemini key follow the newest change, never st
   const key = 'AIzaSyD-SECRET-test-key-1234567890';
   a.touchShared();
   const mine = a.sharedAt;
-  assert.equal(await send({ from, t: Date.now(), sharedAt: mine - 1000, shared: { gemini: 'old' } }), 200);
+  assert.equal(await send({ from, t: Date.now(), sharedAt: mine - 1000, keyAt: 0, shared: { gemini: 'old' } }), 200);
   assert.equal(applied.length, 0, 'older change ignored');
-  assert.equal(await send({ from, t: Date.now(), sharedAt: Date.now() + 3600e3, shared: { gemini: 'future' } }), 200);
+  assert.equal(await send({ from, t: Date.now(), sharedAt: Date.now() + 3600e3, keyAt: Date.now() + 3600e3, shared: { gemini: 'future' } }), 200);
   assert.equal(applied.length, 0, 'change dated in the future ignored');
   const newer = Date.now() + 5;
-  assert.equal(await send({ from, t: Date.now(), sharedAt: newer, shared: { settings: { 'privacy.aiShareMiningData': true }, gemini: key }, record: { name: 'Laptop' } }), 200);
+  assert.equal(await send({ from, t: Date.now(), sharedAt: newer, keyAt: newer, shared: { settings: { 'privacy.aiShareMiningData': true }, gemini: key }, record: { name: 'Laptop' } }), 200);
   assert.equal(applied.length, 1); assert.equal(applied[0].gemini, key);
   assert.equal(a.sharedAt, newer);
   // the key only ever reaches applyShared (which puts it in DPAPI/Keychain): not in account.json or peer files
+  // a newer settings change from a PC without a key must not wipe the key (key has its own timestamp)
+  assert.equal(await send({ from, t: Date.now(), sharedAt: Date.now() + 10, keyAt: 0, shared: { settings: {}, gemini: null } }), 200);
+  assert.ok(!('gemini' in applied.at(-1)), 'key untouched by a settings-only change');
   const onDisk = fs.readdirSync(dataDir, { recursive: true }).filter(f => fs.statSync(path.join(dataDir, f)).isFile()).map(f => fs.readFileSync(path.join(dataDir, f), 'utf8')).join('\n');
   assert.ok(!onDisk.includes('SECRET'));
   a.stop();

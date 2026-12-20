@@ -185,8 +185,8 @@ handle('config:set', patch => {
   return settings;
 });
 handle('secret:status', () => ({ gemini: secrets.has('gemini'), encryptionAvailable: safeStorage.isEncryptionAvailable() }));
-handle('secret:setGemini', key => { secrets.set('gemini', key); account?.touchShared(); return true; });
-handle('secret:clearGemini', () => { secrets.clear('gemini'); account?.touchShared(); return true; });
+handle('secret:setGemini', key => { secrets.set('gemini', key); account?.touchShared('key'); return true; });
+handle('secret:clearGemini', () => { secrets.clear('gemini'); account?.touchShared('key'); return true; });
 handle('net:log', () => net.log);
 handle('update:status', () => ({ ...updater.status(), restarting: restartingForUpdate }));
 handle('update:check', () => updater.check());
@@ -544,7 +544,7 @@ app.whenReady().then(() => {
   advisor = createAdvisor({ dataDir, getKey: () => secrets.get('gemini') });
   account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(since), diag, getShared, applyShared });
   // From before 0.6.1 nothing was shared yet: a PC that already has a Gemini key offers it (and its settings) to the others once.
-  if (account.status().joined && !account.sharedAt && secrets.has('gemini')) account.touchShared();
+  if (account.status().joined && !account.keyAt && secrets.has('gemini')) account.touchShared('key');
   try { account.start(); } catch (err) { diag(`account: couldn't start device linking (${err.message}); mining is unaffected`); }
   lockDownNetwork();
   createWindow();
@@ -600,16 +600,16 @@ app.whenReady().then(() => {
   }, 15000);
   const localFolder = settings.updates.localFolder;
   updater = createUpdater(app, VERSION, { localFolder });
-  const autoCheck = () => { if (settings.updates.autoCheck && app.isPackaged) updater.check(); };
-  // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).
-  setTimeout(async () => {
-    if (!settings.updates.autoCheck || !app.isPackaged) return;
-    if ((await updater.check()).status !== 'ready' || anyMining()) return;
-    // Say so on screen first: an app that silently vanishes looks like a crash.
+  // Hands-free: a verified update installs even while mining (quick restart; mining.running stays on, so mining resumes).
+  const autoCheck = async () => {
+    if (!settings.updates.autoCheck || !app.isPackaged || restartingForUpdate) return;
+    if ((await updater.check()).status !== 'ready') return;
     restartingForUpdate = true;
-    diag(`updating to ${updater.status().latest} at launch`);
+    diag(`updating to ${updater.status().latest}${anyMining() ? ' (mining resumes after the restart)' : ''}`);
     setTimeout(() => updater.install(), 5000);
-  }, localFolder ? 3000 : 15000);
+  };
+  // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).
+  setTimeout(autoCheck, localFolder ? 3000 : 15000); // restartingForUpdate puts a notice on screen first: a silently vanishing app looks like a crash
   // Local builds are a file read, so check every minute; GitHub every 6 hours.
   setInterval(autoCheck, localFolder ? 60 * 1000 : 6 * 60 * 60 * 1000);
 });

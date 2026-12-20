@@ -87,6 +87,7 @@ function showPage() {
     if (id === 'transparency') renderNetwork();
     if (id === 'profit') { renderProfit(); refreshAccount().then(renderProfit); }
     if (id === 'intel') renderAiStatus();
+    if (id === 'settings') { refreshKeyStatus(); window.beam.getConfig().then(c => { CONFIG = c; fillSettings(); }); } // another PC in the account may have changed them
     if (id === 'analytics') renderAnalytics();
     if (id === 'account') renderAccount();
   }
