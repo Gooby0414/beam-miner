@@ -15,16 +15,21 @@ const { createEngines, xmrigFor } = require('../src/main/engines');
     const base = fs.mkdtempSync(path.join(os.tmpdir(), `beam-${arch}-`));
     const r = out[arch] = {};
     try {
-      const s = await createEngines(base, xmrigFor('darwin', arch)).install();
+      const eng = createEngines(base, xmrigFor('darwin', arch));
+      const s = await eng.install().catch(() => eng.install()); // one retry for a dropped download
       r.state = s.state;
       if (s.state !== 'ready') throw new Error(s.message || s.state);
       r.signature = (() => { try { execFileSync('/usr/bin/codesign', ['-v', s.exePath], { stdio: 'pipe' }); return 'valid'; } catch (e) { return String(e.stderr || e.message).trim(); } })();
       r.version = execFileSync(s.exePath, ['--version'], { encoding: 'utf8', timeout: 60000 }).split('\n')[0];
       if (arch === process.arch) {
-        // Offline RandomX benchmark (no pool, nothing mined). Prints "benchmark finished in N seconds (X h/s)".
-        const log = execFileSync(s.exePath, ['--bench=1M', '--no-color'], { encoding: 'utf8', timeout: 15 * 60 * 1000 });
-        r.bench = (log.match(/benchmark finished in[^\n]*/) || ['no result line'])[0];
+        // Offline RandomX stress run for 2 minutes (no pool, nothing mined), then read XMRig's own speed line.
+        let log = '';
+        try { execFileSync(s.exePath, ['--stress', '--no-color', '--print-time=15'], { encoding: 'utf8', timeout: 120 * 1000 }); }
+        catch (err) { log = String(err.stdout || ''); }
+        const speeds = log.match(/speed 10s\/60s\/15m[^\n]*/g) || [];
+        r.bench = speeds.at(-1) || 'no speed line';
         r.hugePages = (log.match(/huge pages[^\n]*/i) || [''])[0].trim();
+        if (!speeds.length) throw new Error(`no hashrate after 2 minutes: ${log.slice(-400)}`);
       }
     } catch (err) {
       r.error = String(err.stderr || err.message).trim().slice(0, 500);
