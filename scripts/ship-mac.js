@@ -39,7 +39,7 @@ const version = require('../package.json').version;
   for (const a of ['arm64', 'x64']) {
     if (!fs.existsSync(path.join(out, `BEAM-Miner-${version}-mac-${a}.zip`))) throw new Error(`Missing BEAM-Miner-${version}-mac-${a}.zip from the build.`);
   }
-  fs.copyFileSync(path.join(root, 'scripts', 'install-mac.sh'), path.join(out, 'install.sh'));
+  fs.writeFileSync(path.join(out, 'install.sh'), fs.readFileSync(path.join(root, 'scripts', 'install-mac.sh'), 'utf8').replace(/\r\n/g, '\n')); // bash on macOS chokes on Windows line endings
   for (const f of fs.readdirSync(out)) if (/^(smoke-|engine-test)/.test(f)) fs.renameSync(path.join(out, f), path.join(root, 'runtime', `mac-${f}`));
   sh(process.execPath, [path.join('scripts', 'release.js'), out], { stdio: 'inherit' });
   if (!fs.existsSync(path.join(out, 'SHA256SUMS.txt.sig'))) throw new Error('Not signed: the release key is missing, so Macs would refuse the update.');
