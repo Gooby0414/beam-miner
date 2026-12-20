@@ -154,16 +154,39 @@ handle('hw:detect', () => getHardware());
 handle('hw:redetect', () => getHardware(true));
 handle('hw:telemetry', async () => hardware.telemetry((await getHardware()).hw.cpu.tempAvailable));
 handle('config:get', () => settings);
+// Same on every PC signed in to the account (newest change wins). Threads, CPU/GPU and the PC's name stay per PC: they depend on its hardware.
+const SHARED = ['privacy.aiShareMiningData', 'limits.cpuMaxTempC', 'limits.gpuMaxTempC', 'autoswitch.exclude', 'notifications.enabled', 'updates.autoCheck', 'startup.launchOnLogin'];
+const sharedChanged = keys => { if (keys.some(k => SHARED.includes(k))) account?.touchShared(); };
+function getShared() {
+  return { settings: Object.fromEntries(SHARED.map(k => [k, k.split('.').reduce((o, x) => o?.[x], settings)])), gemini: secrets.get('gemini') };
+}
+/** Settings and the Gemini key from another PC in the account: each value is checked like a change made on this PC. */
+function applyShared(shared) {
+  let next = settings;
+  const incoming = shared.settings && typeof shared.settings === 'object' ? shared.settings : {};
+  for (const k of SHARED) if (k in incoming) { try { next = config.applyPatch(next, { [k]: incoming[k] }); } catch { /* invalid value: keep ours */ } }
+  const login = next.startup.launchOnLogin !== settings.startup.launchOnLogin;
+  settings = next; config.save(configFile, settings);
+  if (login) applyLoginItem();
+  if (typeof shared.gemini === 'string') { if (shared.gemini !== secrets.get('gemini')) secrets.set('gemini', shared.gemini); } // set() validates the key format
+  else if (shared.gemini === null && secrets.has('gemini')) secrets.clear('gemini');
+  return true;
+}
 handle('config:set', patch => {
   if (!patch || typeof patch !== 'object' || Object.keys(patch).some(k => MAIN_ONLY.has(k))) throw new Error('That setting changes only through Start or sign-in.');
   settings = config.applyPatch(settings, patch);
   config.save(configFile, settings);
   if ('startup.launchOnLogin' in patch) applyLoginItem();
+  sharedChanged(Object.keys(patch));
+  if ('mining.onBattery' in patch && isMining()) { // XMRig reads it at launch: restart so it applies now
+    const m = settings.mining; stopAll();
+    setTimeout(() => startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu }).catch(err => diag(`restart for battery setting failed: ${err.message}`)), 3000);
+  }
   return settings;
 });
 handle('secret:status', () => ({ gemini: secrets.has('gemini'), encryptionAvailable: safeStorage.isEncryptionAvailable() }));
-handle('secret:setGemini', key => { secrets.set('gemini', key); return true; });
-handle('secret:clearGemini', () => { secrets.clear('gemini'); return true; });
+handle('secret:setGemini', key => { secrets.set('gemini', key); account?.touchShared(); return true; });
+handle('secret:clearGemini', () => { secrets.clear('gemini'); account?.touchShared(); return true; });
 handle('net:log', () => net.log);
 handle('update:status', () => ({ ...updater.status(), restarting: restartingForUpdate }));
 handle('update:check', () => updater.check());
@@ -262,6 +285,7 @@ handle('ai:apply', id => {
   if (!p || Date.now() - p.at > 30 * 60 * 1000) { proposals.delete(id); throw new Error('That suggestion expired. Ask again.'); }
   settings = config.applyPatch(settings, { [p.setting]: p.value });
   config.save(configFile, settings);
+  sharedChanged([p.setting]);
   proposals.delete(id);
   if (p.setting === 'autoswitch.exclude') for (const d of ['cpu', 'gpu']) if (autoPlans[d]) autoPlans[d].nextCheckAt = 0;
   diag(`AI suggestion applied by the user: ${p.setting}`);
@@ -300,7 +324,7 @@ async function startMining({ address, worker, useCpu, useGpu }) {
   const threads = Math.min(settings.limits.cpuThreads ?? recommendedLimits.cpuThreads, hw.cpu.threads || 1); // never more threads than the CPU has
   const run = (device, extra) => {
     miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, ...extra });
-    miners[device].start({ address, worker, threads });
+    miners[device].start({ address, worker, threads, onBattery: settings.mining.onBattery });
     recordStratum(device);
   };
   // Validate the GPU route before starting anything, so a BTC address doesn't leave the CPU half started.
@@ -384,7 +408,7 @@ async function launchAuto(device, plan, ctx) {
     workDir: path.join(runtimeDir(), 'mining', `${device}-${plan.algo}`), onEvent: miningChanged });
   // RandomX on the CPU is the classic XMRig route (unMineable): no algo override.
   const algo = device === 'cpu' && plan.algo === 'randomx' ? null : plan.algo;
-  miners[device].start({ address: ctx.address, worker: ctx.worker, threads: ctx.threads, algo, engineAlgo: ALGOS[device][plan.algo].engineAlgo, port: plan.port, srb: plan.srb });
+  miners[device].start({ address: ctx.address, worker: ctx.worker, threads: ctx.threads, algo, engineAlgo: ALGOS[device][plan.algo].engineAlgo, port: plan.port, srb: plan.srb, onBattery: settings.mining.onBattery });
   recordStratum(device);
   const now = Date.now();
   autoPlans[device] = { ...plan, ctx, checkedAt: new Date(now).toISOString(), nextCheckAt: now + (plan.calibrating ? CALIBRATE_MS : RECHECK_MS) };
@@ -518,7 +542,9 @@ app.whenReady().then(() => {
   }
   secrets = createStore(path.join(dataDir, 'secrets.json'), safeStorage);
   advisor = createAdvisor({ dataDir, getKey: () => secrets.get('gemini') });
-  account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(since), diag });
+  account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(since), diag, getShared, applyShared });
+  // From before 0.6.1 nothing was shared yet: a PC that already has a Gemini key offers it (and its settings) to the others once.
+  if (account.status().joined && !account.sharedAt && secrets.has('gemini')) account.touchShared();
   try { account.start(); } catch (err) { diag(`account: couldn't start device linking (${err.message}); mining is unaffected`); }
   lockDownNetwork();
   createWindow();

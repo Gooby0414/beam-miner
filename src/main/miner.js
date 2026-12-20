@@ -110,7 +110,7 @@ function buildSrbArgs({ device = 'gpu', address, worker, algo, engineAlgo = null
 }
 
 /** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
-function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token }) {
+function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token, onBattery = false }) {
   const pool = POOLS[coinFor(address)];
   const gpu = device === 'gpu';
   const route = pool[device];
@@ -124,7 +124,7 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
     cpu: gpu ? { enabled: false } : { enabled: true, 'huge-pages': true, priority: 1, rx: Array(threads).fill(-1) }, // priority 1 = below normal, keeps the PC responsive
     opencl: false,
     cuda: gpu ? { enabled: true, loader: cudaLoader } : false,
-    'pause-on-battery': true,
+    'pause-on-battery': !onBattery, // XMRig shows 0 H/s while paused; status() reports it so the UI can say why
     pools: [{ url: route.url, user: route.user(address, worker), pass: route.pass(worker), keepalive: true, tls: false, algo: route.algo }],
   };
 }
@@ -140,6 +140,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   let restarts = [];
   let pollTimer = null;
   let launchedAt = 0;
+  let batteryPaused = false;
   const log = [];
   const pidFile = path.join(workDir, 'xmrig.pid');
 
@@ -181,6 +182,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
         ping: j.connection?.ping ?? null,
         algo: j.algo ?? null,
         hugePages: j.hugepages ?? null,
+        paused: Boolean(j.paused),
         threads: opts.threads,
         uptime: j.uptime ?? 0,
         at: new Date().toISOString(),
@@ -248,6 +250,8 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
         addLog(l);
         // Pool errors (e.g. a rejected payout address) look like: net  host:port error: "message", code: -1
         const poolErr = l.match(/\bnet\s+\S+ (?:DNS )?error: "(.+?)"/);
+        if (/on battery power|can't resume while on battery/i.test(l)) batteryPaused = true;
+        else if (/on AC power|\bresumed\b/i.test(l)) batteryPaused = false;
         if (poolErr) error = `Pool said: ${poolErr[1]}`;
         else if (/\baccepted\b/i.test(l)) error = null;
       }
@@ -276,7 +280,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     });
   }
 
-  function start({ address, worker, threads, algo = null, engineAlgo = null, port = null, srb = false }) {
+  function start({ address, worker, threads, algo = null, engineAlgo = null, port = null, srb = false, onBattery = false }) {
     const coin = coinFor(address);
     if (!coin && looksLikeBtc(address)) throw new Error('That Bitcoin address fails its checksum, so it has a typo or got cut off. Copy it again from Robinhood (Bitcoin network) and paste it whole. Mining to it would send your earnings to nobody.');
     if (!coin) throw new Error('That is not a Monero (XMR) or Bitcoin (BTC) receiving address. Paste the address exactly, with no spaces.');
@@ -284,7 +288,8 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     if (child) return;
     killStray();
     if (srb && !srbExePath) throw new Error('Install the GPU engines first (Download button above).');
-    opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads, algo, engineAlgo, port, srb };
+    opts = { coin, address, worker: (worker || 'beam').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || 'beam', threads, algo, engineAlgo, port, srb, onBattery };
+    batteryPaused = false;
     want = true;
     restarts = [];
     startedAt = null;
@@ -306,7 +311,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
 
   return {
     start, stop, killStray,
-    status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, threads: opts?.threads ?? null, algo: opts?.algo ?? null, engine: opts?.srb ? 'SRBMiner-MULTI' : 'XMRig',
+    status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, paused: batteryPaused || stats?.paused ? (batteryPaused ? 'battery' : 'paused') : null, threads: opts?.threads ?? null, algo: opts?.algo ?? null, engine: opts?.srb ? 'SRBMiner-MULTI' : 'XMRig',
       pool: opts ? poolInfo(opts.coin, device, opts.algo, opts.port) : null, log: log.slice(-80) }),
   };
 }

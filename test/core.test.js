@@ -502,3 +502,44 @@ test('macOS: XMRig build per chip, Apple Silicon defaults, update assets', () =>
   assert.equal(updater.latestInSums(sums, 'mac', 'x64'), '0.6.1');
   assert.equal(updater.latestInSums(sums, 'setup'), '0.5.3');
 });
+
+test('account: shared settings and Gemini key follow the newest change, never stored with peer data', async () => {
+  const http = require('node:http');
+  const { createAccount, deriveKey, seal } = require('../src/main/account');
+  const mem = {}; const secrets = { get: k => mem[k] ?? null, set: (k, v) => { mem[k] = v; }, clear: k => { delete mem[k]; } };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-share-'));
+  const addr = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', pw = 'Green-Tractor-49-Lamp';
+  const applied = [];
+  const a = createAccount({ dataDir, secrets, getRecord: () => ({ id: '11111111-1111-4111-8111-111111111111', name: 'Me' }), readOwnHistory: () => [],
+    bindHost: '127.0.0.1', udpPort: 0, getShared: () => ({ settings: {}, gemini: null }), applyShared: s => { applied.push(s); return true; } });
+  a.join(addr, pw);
+  await new Promise(r => setTimeout(r, 100));
+  const enc = Buffer.from(crypto.hkdfSync('sha256', deriveKey(addr, pw), Buffer.alloc(0), 'beam-miner-enc', 32));
+  const send = obj => new Promise(res => {
+    const req = http.request({ host: '127.0.0.1', port: a.port, method: 'POST', path: '/v1/sync' }, r => { r.resume(); r.on('end', () => res(r.statusCode)); });
+    req.on('error', () => res(0)); req.end(seal(enc, obj));
+  });
+  const from = '33333333-3333-4333-8333-333333333333';
+  const key = 'AIzaSyD-SECRET-test-key-1234567890';
+  a.touchShared();
+  const mine = a.sharedAt;
+  assert.equal(await send({ from, t: Date.now(), sharedAt: mine - 1000, shared: { gemini: 'old' } }), 200);
+  assert.equal(applied.length, 0, 'older change ignored');
+  assert.equal(await send({ from, t: Date.now(), sharedAt: Date.now() + 3600e3, shared: { gemini: 'future' } }), 200);
+  assert.equal(applied.length, 0, 'change dated in the future ignored');
+  const newer = Date.now() + 5;
+  assert.equal(await send({ from, t: Date.now(), sharedAt: newer, shared: { settings: { 'privacy.aiShareMiningData': true }, gemini: key }, record: { name: 'Laptop' } }), 200);
+  assert.equal(applied.length, 1); assert.equal(applied[0].gemini, key);
+  assert.equal(a.sharedAt, newer);
+  // the key only ever reaches applyShared (which puts it in DPAPI/Keychain): not in account.json or peer files
+  const onDisk = fs.readdirSync(dataDir, { recursive: true }).filter(f => fs.statSync(path.join(dataDir, f)).isFile()).map(f => fs.readFileSync(path.join(dataDir, f), 'utf8')).join('\n');
+  assert.ok(!onDisk.includes('SECRET'));
+  a.stop();
+});
+
+test('miner: battery pause follows the setting', () => {
+  const { buildConfig } = require('../src/main/miner');
+  const base = { address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', worker: 'w', threads: 2, port: 1, token: 't' };
+  assert.equal(buildConfig(base)['pause-on-battery'], true);
+  assert.equal(buildConfig({ ...base, onBattery: true })['pause-on-battery'], false);
+});

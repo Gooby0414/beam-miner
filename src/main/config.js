@@ -25,6 +25,7 @@ const SCHEMA = {
   'mining.worker': { type: 'string', maxLength: 32, def: null, nullable: true },
   'mining.useCpu': { type: 'boolean', def: true },
   'mining.useGpu': { type: 'boolean', def: true },
+  'mining.onBattery': { type: 'boolean', def: false }, // laptops: XMRig pauses on battery unless this is on (per PC)
   'mining.running': { type: 'boolean', def: false },
   'mining.consented': { type: 'boolean', def: false }, // the Start form's "I understand" box, ticked once // so mining resumes after an update restart
   'device.name': { type: 'string', maxLength: 64, def: null, nullable: true },

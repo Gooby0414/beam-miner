@@ -272,6 +272,8 @@ function renderMining({ cpu, gpu, plans }) {
   $('#d-mining').textContent = on ? 'Mining' : 'Idle';
   $('#d-mining').className = `value ${on ? 'ok-v' : 'muted-v'}`;
   $('#d-mining-sub').textContent = on ? [cpu.running && 'CPU', gpu.running && 'GPU'].filter(Boolean).join(' + ') : 'Start from the Mining page';
+  const paused = [cpu, gpu].find(m => m.running && m.paused);
+  const pauseText = paused?.paused === 'battery' ? 'Paused: on battery power. Plug in, or turn on "Keep mining on battery" in Settings.' : paused ? 'Paused by the miner.' : '';
   $('#d-hash').textContent = on ? parts.join(' + ') : '—';
   // This PC's pay rate right now: the auto-switch's measured speed x zpool's 24 h payouts, after fees.
   const est = ['cpu', 'gpu'].filter(d => ({ cpu, gpu })[d].running && LAST_PLANS[d])
@@ -279,12 +281,12 @@ function renderMining({ cpu, gpu, plans }) {
   $('#d-est').textContent = on && est ? `${Math.round(est * 1e8)} sats/day` : '—';
   $('#d-est').className = `value ${on && est ? '' : 'muted-v'}`;
   $('#d-est-sub').textContent = !on ? 'Not mining' : est ? `${LAST_EARN?.usd ? `≈ $${(est * LAST_EARN.usd).toFixed(2)}/day · ` : ''}estimate, not money earned` : 'Measuring this PC first…';
-  $('#d-hash-sub').textContent = on ? `${(cpu.stats?.sharesGood ?? 0) + (gpu.stats?.sharesGood ?? 0)} accepted shares` : 'No engine running';
+  $('#d-hash-sub').textContent = pauseText || (on ? `${(cpu.stats?.sharesGood ?? 0) + (gpu.stats?.sharesGood ?? 0)} accepted shares` : 'No engine running');
   if ($('#page-mining').hidden) return;
   $('#mine-start').hidden = on;
   $('#mine-stop').hidden = !on;
   const err = [cpu.error && `CPU: ${cpu.error}`, gpu.error && `GPU: ${gpu.error}`].filter(Boolean).join(' · ');
-  if (err) $('#mine-msg').textContent = err;
+  if (err || pauseText) $('#mine-msg').textContent = [pauseText, err].filter(Boolean).join(' · ');
   for (const [k, m, extra] of [['cpu', cpu, m => `${m.pool?.algorithm ?? ''} · ${m.threads} threads`], ['gpu', gpu, m => `${m.pool?.algorithm ?? ''} · NVIDIA`]]) {
     const s = m.stats;
     $(`#m-${k}`).textContent = m.running ? fmtHr(s?.hashrate?.[0]) : '—';

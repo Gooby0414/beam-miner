@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.1 (Windows and macOS)
+- One account, one set of settings: your Gemini key and BEAM Intelligence's permission to read mining stats (plus temperature limits, skipped algorithms, notifications, auto-update and open-at-login) are shared by every PC signed in to the same account. Newest change wins. The key travels encrypted with your account password and is stored with each PC's own Windows/Keychain encryption. CPU threads and the PC's name stay per PC.
+- Laptops: mining used to pause silently on battery (0 H/s). The app now says "Paused: on battery power", and Settings has "Keep mining on battery power" (off by default).
+- Windows and macOS now share version numbers.
+
 ## 0.6.0
 - macOS beta (Apple Silicon and Intel), from the rolling `mac-beta` release. Install with one Terminal line (`curl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/mac-beta/install.sh | bash`), which checks the SHA-256, or the .dmg.
 - On a Mac only XMRig runs (official macOS build for your chip, pinned SHA-256). SRBMiner and the NVIDIA CUDA plugin stay Windows-only: there are no Mac builds of them, and Mac GPUs have nothing that earns more than it costs.

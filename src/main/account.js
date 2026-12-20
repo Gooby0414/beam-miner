@@ -111,7 +111,9 @@ function cleanSample(s, now) {
 
 /**
  * opts: dataDir, secrets (DPAPI store), getRecord() -> this PC's public-to-the-account record,
- * readOwnHistory(sinceMs), diag(msg). Test-only: bindHost, udpPort, announceTo [{host, port}], allowAnyIp.
+ * readOwnHistory(sinceMs), diag(msg).
+ * Account-wide settings: getShared() -> { settings, gemini } and applyShared(shared) -> true if applied.
+ * The newest change (sharedAt) wins; it is never written to the peer files. Test-only: bindHost, udpPort, announceTo [{host, port}], allowAnyIp.
  */
 function createAccount(opts) {
   const { dataDir, secrets, getRecord, readOwnHistory, diag = () => {} } = opts;
@@ -131,7 +133,7 @@ function createAccount(opts) {
         seen: num(p.seen, 1e14), ip: typeof p.ip === 'string' && isLocalIp(p.ip) ? p.ip : null, port: Number.isInteger(p.port) ? p.port : null,
         name: text(p.name, 64), record: cleanRecord(p.record, id) };
     }
-    return { address: s.address, joinedAt: text(s.joinedAt, 40), kdf: s.kdf === KDF ? KDF : 1, lan: s.kdf === KDF ? s.lan !== false : true, // linking is on by default; only a choice made since v0.5.2 turns it off
+    return { address: s.address, joinedAt: text(s.joinedAt, 40), sharedAt: num(s.sharedAt, Date.now() + MAX_SKEW_MS) ?? 0, kdf: s.kdf === KDF ? KDF : 1, lan: s.kdf === KDF ? s.lan !== false : true, // linking is on by default; only a choice made since v0.5.2 turns it off
       blocked: Array.isArray(s.blocked) ? s.blocked.filter(isId) : [], peers };
   }
   let state = loadState();
@@ -205,6 +207,12 @@ function createAccount(opts) {
       if (s && s.t > p.last) { out.push(s); p.last = s.t; }
     }
     if (out.length && size < MAX_PEER_FILE) fs.appendFileSync(h.file, out.map(s => JSON.stringify(s)).join('\n') + '\n');
+    // Account-wide settings: take them only if they're newer than ours (and not from the future).
+    const at = num(m.sharedAt, now + MAX_SKEW_MS);
+    if (at && at > (state.sharedAt || 0) && m.shared && typeof m.shared === 'object' && opts.applyShared) {
+      try { if (opts.applyShared(m.shared)) { state.sharedAt = at; diag(`account: settings updated from "${rec?.name || 'another PC'}"`); } }
+      catch (err) { diag(`account: couldn't apply shared settings: ${err.message}`); }
+    }
     save();
     return { ok: true, have: p.last };
   }
@@ -238,7 +246,8 @@ function createAccount(opts) {
     if (!linkable() || !p?.ip || !localOk(p.ip) || !Number.isInteger(p.port) || p.port < 1024 || Date.now() - (p.seen || 0) > ONLINE_MS) return;
     const since = Math.max(p.ack || 0, Date.now() - 30 * 864e5);
     const samples = readOwnHistory(since + 1).slice(-MAX_SAMPLES).map(({ pool, ...s }) => s); // pool reports stay on this PC
-    const reply = open(encKey, await post(p, seal(encKey, { from: me(), t: Date.now(), record: getRecord(), samples })));
+    const shared = opts.getShared ? { sharedAt: state.sharedAt || 0, shared: opts.getShared() } : {};
+    const reply = open(encKey, await post(p, seal(encKey, { from: me(), t: Date.now(), record: getRecord(), samples, ...shared })));
     if (!reply?.ok) throw new Error('peer did not accept');
     p.ack = Math.min(Date.now(), Math.max(p.ack || 0, num(reply.have, 1e14) ?? 0));
     save();
@@ -286,7 +295,7 @@ function createAccount(opts) {
     const k = deriveKey(address, password);
     stop();
     if (state?.address !== address) {
-      state = { address, joinedAt: new Date().toISOString(), kdf: KDF, lan: true, blocked: [], peers: Object.create(null) }; // a different account: forget its PCs
+      state = { address, joinedAt: new Date().toISOString(), sharedAt: 0, kdf: KDF, lan: true, blocked: [], peers: Object.create(null) }; // a different account: forget its PCs
       fs.rmSync(peerDir, { recursive: true, force: true }); histories.clear();
     } else {
       state.kdf = KDF; // same address: keep the PCs you already had; they reconnect once they use the same password
@@ -314,6 +323,12 @@ function createAccount(opts) {
     save();
   }
   function unblock(id) { if (state && isId(id)) { state.blocked = state.blocked.filter(x => x !== id); save(); } }
+  /** A shared setting or the Gemini key changed on this PC: it becomes the newest, and goes to the other PCs now. */
+  function touchShared() {
+    if (!state) return;
+    state.sharedAt = Date.now(); save();
+    pushAll();
+  }
   function setLan(on) {
     if (!state) return;
     state.lan = Boolean(on); save();
@@ -334,7 +349,7 @@ function createAccount(opts) {
   }
   const peerHistory = (id, sinceMs) => (isId(id) ? historyOf(id).read(sinceMs) : []);
 
-  return { join, leave, start, stop, status, block, unblock, setLan, pushAll, announce, peerHistory, get port() { return port; } };
+  return { join, leave, start, stop, status, block, unblock, setLan, pushAll, touchShared, get sharedAt() { return state?.sharedAt ?? 0; }, announce, peerHistory, get port() { return port; } };
 }
 
 module.exports = { createAccount, deriveKey, passwordProblem, isLocalIp, cleanRecord, cleanSample, seal, open, UDP_PORT };
