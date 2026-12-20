@@ -7,10 +7,11 @@ This release is advertised as **single-device accounts**. Linking several PCs ex
 
 ## 1. Download links
 
-These work once the GitHub release `v0.5.3` is published (section 6).
+The GitHub release `v0.5.3` is published (2026-12-19).
 
 | What | Link | Size |
 |---|---|---|
+| **One-click download (always latest)** | https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-Setup.exe | 116 MB |
 | Windows installer (recommended) | https://github.com/Gooby0414/beam-miner/releases/download/v0.5.3/BEAM-Miner-0.5.3-setup.exe | 116 MB |
 | Windows portable (no install) | https://github.com/Gooby0414/beam-miner/releases/download/v0.5.3/BEAM-Miner-0.5.3-portable.exe | 106 MB |
 | Checksums | https://github.com/Gooby0414/beam-miner/releases/download/v0.5.3/SHA256SUMS.txt | |
@@ -24,7 +25,7 @@ SHA-256:
 9c4420bb475be7e125129b3eeb6928959d78e1c4a76b9c78d54809866ae6ca41  BEAM-Miner-0.5.3-portable.exe
 ```
 
-Tip: point the site's Download button at `/releases/latest` so it never needs editing. Installed copies update themselves.
+The site's Download button uses the one-click link above, so it never needs editing. Every future release must also upload a copy of the installer named `BEAM-Miner-Setup.exe`, or that link breaks. Installed copies update themselves.
 
 ---
 
