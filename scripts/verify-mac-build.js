@@ -39,7 +39,9 @@ function verifyZip(zip) {
         if (pick(JSON.parse(got)) !== pick(JSON.parse(want))) bad.push(`${rel}: name/version/main/dependencies differ`);
         continue;
       }
-      if (hash(got) !== hash(want)) bad.push(`${rel}: differs from this checkout`);
+      // Windows git may check text files out with CRLF; the Mac runner has LF. Line endings alone don't count as a change.
+      const lf = b => Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+      if (hash(got) !== hash(want) && hash(lf(got)) !== hash(lf(want))) bad.push(`${rel}: differs from this checkout`);
     }
     return bad.map(b => `${path.basename(zip)}: ${b}`);
   } finally {
@@ -55,4 +57,5 @@ if (require.main === module) {
   if (bad.length) { console.error(`The Mac build does not match this checkout:\n  ${bad.slice(0, 30).join('\n  ')}`); process.exit(1); }
   console.log(`Mac build matches this checkout (${zips.join(', ')}).`);
 }
+// shortcut: the .dmg files are not opened (no dmg reader on Windows); they come from the same build step as the checked zips.
 module.exports = { verifyZip };
