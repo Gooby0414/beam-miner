@@ -53,7 +53,7 @@ function assessCpuAlgo(algo, hw) {
       status = 'limited';
       reasons.push('No hardware AES (AES-NI) detected: RandomX will run with software AES (slower).');
     } else if (hw.cpu?.aes == null) {
-      reasons.push('Hardware AES could not be read from Windows; XMRig reports it when mining starts.');
+      reasons.push('Hardware AES could not be read from the system; XMRig reports it when mining starts.');
     }
   }
   if (!reasons.length) reasons.push('CPU meets the requirements.');
@@ -98,6 +98,9 @@ function defaultLimits(hw) {
   const l3MB = (hw.cpu?.cacheL3Bytes ?? 0) / MB;
   let threads = Math.max(1, Math.floor(logical / 2));
   if (l3MB > 0) threads = Math.max(1, Math.min(threads, Math.floor(l3MB / 2)));
+  // Apple Silicon: the performance cores do nearly all the hashing; the efficiency cores stay free for the user.
+  const p = hw.cpu?.performanceCores;
+  if (hw.os?.platform === 'darwin' && hw.os?.arch === 'arm64' && p > 0) threads = Math.min(p, logical);
   return {
     cpuThreads: threads,
     cpuMaxTempC: 85,
@@ -111,11 +114,12 @@ function recommendations(hw, caps) {
   const cpuOk = ok.find(c => c.algorithm === 'randomx');
   if (cpuOk) {
     const lim = defaultLimits(hw);
-    out.push(`${hw.cpu?.brand ?? 'Your CPU'}: CPU mining supported. Suggested: ${lim.cpuThreads} of ${hw.cpu?.threads} threads so the PC stays responsive (Settings, Resource limits).`);
+    out.push(`${hw.cpu?.brand ?? 'Your CPU'}: CPU mining supported. Suggested: ${lim.cpuThreads} of ${hw.cpu?.threads} threads so the computer stays responsive (Settings, Resource limits).`);
   }
   for (const gpu of hw.gpus ?? []) {
     const g = ok.filter(c => c.deviceName === gpu.name && c.device === `GPU ${gpu.index}`);
     if (g.length) out.push(`${gpu.name}: GPU mining supported (${g.map(c => c.name).join(', ')}). The auto-switch picks the best-paying algorithm; estimates don't subtract electricity.`);
+    else if (hw.os?.platform === 'darwin') out.push(`${gpu.name}: Mac GPUs have no miner that earns more than it costs, so BEAM mines with the CPU, which Apple chips are good at.`);
     else out.push(`${gpu.name}: no supported GPU workload yet. You can still use CPU mining and every other part of the app.`);
   }
   if (!hw.gpus?.length) out.push('No dedicated GPU detected. CPU-only mining is fully supported.');

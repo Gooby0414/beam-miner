@@ -14,17 +14,25 @@ const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const net = require('./net');
 
-const XMRIG = {
-  id: 'xmrig',
-  name: 'XMRig',
-  version: '6.27.0',
-  license: 'GPL-3.0',
-  fee: '1% minimum donation to the XMRig developers, built into their official binaries',
-  url: 'https://github.com/xmrig/xmrig/releases/download/v6.27.0/xmrig-6.27.0-windows-x64.zip',
-  // From https://github.com/xmrig/xmrig/releases/download/v6.27.0/SHA256SUMS
-  sha256: '9511d0a00da3e7474e81bd7fb12ad58a8c95853cbd51fdc198fd2a05b6b74f34',
-  exe: path.join('xmrig-6.27.0', 'xmrig.exe'),
+// From https://github.com/xmrig/xmrig/releases/download/v6.27.0/SHA256SUMS
+const XMRIG_BUILDS = {
+  'win32-x64': { file: 'xmrig-6.27.0-windows-x64.zip', sha256: '9511d0a00da3e7474e81bd7fb12ad58a8c95853cbd51fdc198fd2a05b6b74f34', exe: 'xmrig.exe' },
+  // macOS: Apple Silicon runs RandomX well (hardware AES, big caches); Intel Macs use the x64 build.
+  'darwin-arm64': { file: 'xmrig-6.27.0-macos-arm64.tar.gz', sha256: '6afd4500344fbf1c69040223ebd084a2c35f72e4a9ce62a640bb8a56d07b8425', exe: 'xmrig' },
+  'darwin-x64': { file: 'xmrig-6.27.0-macos-x64.tar.gz', sha256: 'fc1bc58d9dbf45132e074c4be5d6ed6ddc4e2db640fa3641778961b3c660cfe7', exe: 'xmrig' },
 };
+function xmrigFor(platform = process.platform, arch = process.arch) {
+  const b = XMRIG_BUILDS[`${platform}-${arch}`] ?? XMRIG_BUILDS['win32-x64'];
+  return {
+    id: 'xmrig', name: 'XMRig', version: '6.27.0', license: 'GPL-3.0',
+    fee: '1% minimum donation to the XMRig developers, built into their official binaries',
+    url: `https://github.com/xmrig/xmrig/releases/download/v6.27.0/${b.file}`,
+    sha256: b.sha256,
+    exe: path.join('xmrig-6.27.0', b.exe),
+  };
+}
+const XMRIG = xmrigFor();
+const IS_MAC = process.platform === 'darwin';
 
 // NVIDIA GPU support: XMRig's official CUDA plugin (a DLL that xmrig.exe loads). CUDA 12.9 build needs driver 576+.
 // Closed-source but widely used multi-algorithm miner; used for GPU algorithms XMRig lacks (evrprogpow, meowpow, yescrypt).
@@ -64,14 +72,14 @@ function createEngines(baseDir, engine = XMRIG) {
   const pinFile = path.join(dir, 'installed.json'); // hash of xmrig.exe recorded right after verified extraction
   let busy = false;
   let blocked = false; // antivirus removed or locked the files during the last install
-  const BLOCKED = 'Windows Security blocked XMRig. It flags every crypto miner (often as "Trojan:Win64/...Miner"), including this official, hash-verified build. Allow the engine folder below, then install again.';
+  const BLOCKED = IS_MAC ? 'Something removed XMRig right after it was installed (most likely antivirus software). Allow the engine folder in it, then install again.' : 'Windows Security blocked XMRig. It flags every crypto miner (often as "Trojan:Win64/...Miner"), including this official, hash-verified build. Allow the engine folder below, then install again.';
 
   async function status() {
     const base = { name: engine.name, version: engine.version, license: engine.license, fee: engine.fee, dir };
     if (!fs.existsSync(pinFile)) return blocked ? { ...base, state: 'blocked', message: BLOCKED } : { ...base, state: 'not-installed' };
-    if (!fs.existsSync(exePath)) return { ...base, state: 'removed', message: 'xmrig.exe is gone. Windows Security (or another antivirus) most likely quarantined it.' };
+    if (!fs.existsSync(exePath)) return { ...base, state: 'removed', message: `${path.basename(exePath)} is gone. Antivirus most likely quarantined it.` };
     const { exeSha256 } = JSON.parse(fs.readFileSync(pinFile, 'utf8'));
-    if (await sha256File(exePath) !== exeSha256) return { ...base, state: 'tampered', message: 'xmrig.exe changed since it was verified. Reinstall it.' };
+    if (await sha256File(exePath) !== exeSha256) return { ...base, state: 'tampered', message: `${path.basename(exePath)} changed since it was verified. Reinstall it.` };
     return { ...base, state: 'ready', exePath };
   }
 
@@ -82,7 +90,7 @@ function createEngines(baseDir, engine = XMRIG) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a quarantined file can stay locked; overwrite below */ }
       fs.mkdirSync(dir, { recursive: true });
       blocked = false;
-      const zip = path.join(dir, 'download.zip');
+      const zip = path.join(dir, IS_MAC ? 'download.tar.gz' : 'download.zip');
       const res = await net.request(engine.url, { purpose: `Download ${engine.name} ${engine.version}`, timeoutMs: 10 * 60 * 1000 });
       if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(zip));
@@ -91,8 +99,10 @@ function createEngines(baseDir, engine = XMRIG) {
         throw new Error('The download does not match XMRig\'s published SHA-256. It was deleted and nothing was installed.');
       }
       try {
-        // Windows 10/11 ship bsdtar, which extracts zip files.
-        await promisify(execFile)(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', dir], { windowsHide: true });
+        // Windows 10/11 and macOS both ship bsdtar, which extracts zip and tar.gz files.
+        const tar = IS_MAC ? '/usr/bin/tar' : path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+        await promisify(execFile)(tar, ['-xf', zip, '-C', dir], { windowsHide: true });
+        if (IS_MAC && fs.existsSync(exePath)) fs.chmodSync(exePath, 0o755);
         fs.rmSync(zip, { force: true });
         await new Promise(r => setTimeout(r, 1500)); // give real-time antivirus a moment to act, so we report it honestly
       } catch { /* antivirus locked or removed the archive */ }
@@ -107,6 +117,7 @@ function createEngines(baseDir, engine = XMRIG) {
 
   /** Opens an elevated PowerShell (Windows shows a UAC prompt the user must approve) that excludes only this engine folder from Defender. */
   function requestDefenderExclusion() {
+    if (process.platform !== 'win32') return null;
     const folder = path.join(baseDir, 'engines'); // all engines and their future versions
     const inner = `Add-MpPreference -ExclusionPath '${folder.replace(/'/g, "''")}'`;
     const encoded = Buffer.from(inner, 'utf16le').toString('base64');
@@ -124,6 +135,7 @@ const WHOAMI = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'w
 
 /** 'active' (in this session's token), 'signout' (granted, takes effect after signing out and in), or 'missing'. */
 function hugePagesStatus(markerFile) {
+  if (process.platform !== 'win32') return 'unsupported'; // macOS gives normal apps no large pages; XMRig runs without them
   try {
     const out = require('node:child_process').execFileSync(WHOAMI, ['/priv'], { encoding: 'utf8', windowsHide: true });
     if (/SeLockMemoryPrivilege/.test(out)) return 'active';
@@ -136,6 +148,7 @@ function hugePagesStatus(markerFile) {
  * Resolves 'granted', 'cancelled' (prompt declined) or 'failed'. Writes markerFile on success.
  */
 function requestHugePages(markerFile) {
+  if (process.platform !== 'win32') return Promise.resolve('failed');
   const csv = require('node:child_process').execFileSync(WHOAMI, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
   const sid = csv.trim().split(',').pop().replace(/"/g, '');
   if (!/^S-1-[\d-]+$/.test(sid)) throw new Error('Could not read your Windows account ID.');
@@ -166,4 +179,4 @@ function requestHugePages(markerFile) {
   });
 }
 
-module.exports = { createEngines, XMRIG, XMRIG_CUDA, SRBMINER, sha256File, hugePagesStatus, requestHugePages };
+module.exports = { createEngines, XMRIG, xmrigFor, XMRIG_CUDA, SRBMINER, sha256File, hugePagesStatus, requestHugePages };

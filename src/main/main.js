@@ -187,7 +187,7 @@ function ensureEngines(why) {
       diag(`${s.name}: ${s.state}, downloading and verifying it (${why})`);
       const after = await e.install().catch(err => { diag(`${s.name} install failed: ${err.message}`); return null; });
       const asked = path.join(dataDir, 'defender-exclusion-asked');
-      if (after && ['blocked', 'removed'].includes(after.state) && !require('node:fs').existsSync(asked)) {
+      if (process.platform === 'win32' && after && ['blocked', 'removed'].includes(after.state) && !require('node:fs').existsSync(asked)) {
         require('node:fs').writeFileSync(asked, new Date().toISOString());
         if (await askDefender()) { engines.requestDefenderExclusion(); diag('antivirus blocked an engine: the user chose to open the Windows Security exclusion prompt'); }
       }
@@ -199,10 +199,11 @@ function askDefender() {
   return confirmNative('Let BEAM Miner\'s mining engines past Windows Security?',
     `Antivirus often flags mining engines because malware misuses them. BEAM only installs them from their official releases and checks their SHA-256.\n\nThis opens a Windows prompt to exclude this folder from scanning:\n${path.join(runtimeDir(), 'engines')}\n\nFiles in that folder won't be scanned, so only allow it if you trust this app.`, 'Open the Windows prompt');
 }
-handle('engine:allowDefender', async () => { if (await askDefender()) return engines.requestDefenderExclusion(); return false; });
+handle('engine:allowDefender', async () => { if (process.platform === 'win32' && await askDefender()) return engines.requestDefenderExclusion(); return false; });
 const hugePagesMarker = () => path.join(dataDir, 'huge-pages-granted');
 handle('engine:hugePages', () => hugePagesStatus(hugePagesMarker()));
 handle('engine:enableHugePages', async () => {
+  if (process.platform !== 'win32') return 'unsupported';
   if (!await confirmNative('Turn on huge pages?', 'Windows will ask for administrator permission once, to give your account the "Lock pages in memory" right. RandomX mining gets about 50% faster. Takes effect after you sign out and back in.', 'Continue')) return 'cancelled';
   const r = await requestHugePages(hugePagesMarker()); diag(`huge pages request: ${r}`); return r; });
 handle('earnings:cached', () => settings.mining.address ? earnings.cached(settings.mining.address) : null);
@@ -285,6 +286,7 @@ async function startMining({ address, worker, useCpu, useGpu }) {
   address = String(address || '').trim();
   if (!coinFor(address)) throw new Error('That is not a valid BTC or XMR receiving address.');
   await confirmPayout(address, 'You pressed Start with a different receiving address.');
+  if (useGpu && !(await hasNvidia())) useGpu = false; // GPU mining needs an NVIDIA card (never on a Mac)
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
   worker = cleanWorker(worker) || ownWorker();
   await ensureEngines('Start');
@@ -520,6 +522,7 @@ app.whenReady().then(() => {
   try { account.start(); } catch (err) { diag(`account: couldn't start device linking (${err.message}); mining is unaffected`); }
   lockDownNetwork();
   createWindow();
+  if (process.env.BEAM_SMOKE_OUT) smokeTest(process.env.BEAM_SMOKE_OUT);
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
   engines = createEngines(runtimeDir());
   cudaEngine = createEngines(runtimeDir(), XMRIG_CUDA);
@@ -585,6 +588,19 @@ app.whenReady().then(() => {
   setInterval(autoCheck, localFolder ? 60 * 1000 : 6 * 60 * 60 * 1000);
 });
 
+/** CI check for builds we can't run by hand (macOS): the window loads, hardware detection works, then quit. */
+function smokeTest(out) {
+  const [w] = BrowserWindow.getAllWindows();
+  const done = async loaded => {
+    let hw = null, error = null;
+    try { hw = (await getHardware()).hw; } catch (err) { error = err.message; }
+    require('node:fs').writeFileSync(out, JSON.stringify({ version: VERSION, platform: process.platform, arch: process.arch, loaded, cpu: hw?.cpu, gpus: hw?.gpus, error }, null, 2));
+    app.exit(0);
+  };
+  w.webContents.once('did-finish-load', () => setTimeout(() => done(true), 3000));
+  w.webContents.once('did-fail-load', () => done(false));
+}
+
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { quitting = true; });
 
@@ -597,7 +613,8 @@ function saveRunning(on) {
 function openWindow() { const w = BrowserWindow.getAllWindows()[0]; if (w) { w.show(); w.focus(); } }
 function showTray(announce) {
   if (!tray) {
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png')));
+    const icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png'));
+    tray = new Tray(process.platform === 'darwin' ? icon.resize({ height: 18 }) : icon); // menu bar icons are 18 pt
     tray.setToolTip('BEAM Miner: mining');
     tray.on('click', openWindow);
     tray.setContextMenu(Menu.buildFromTemplate([

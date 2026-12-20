@@ -304,7 +304,8 @@ function renderMining({ cpu, gpu, plans }) {
 const coinAmt = (v, coin) => v == null ? '—' : `${Number(v).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0'} ${coin}`;
 const usdAmt = (v, usd) => usd && v != null ? `≈ $${(v * usd).toFixed(2)}` : '';
 function renderHugePages(h) {
-  $('#hp-row').hidden = false;
+  $('#hp-row').hidden = h === 'unsupported'; // macOS: no large pages for apps
+  if (h === 'unsupported') return;
   $('#hp-enable').hidden = h !== 'missing';
   const [head, body] = {
     active: ['Huge pages: on ✓', 'RandomX runs about 50% faster now. The auto-switch re-measures it and switches if it beats the current pick.'],
@@ -901,3 +902,10 @@ async function boot() {
 }
 
 boot();
+
+// macOS: swap Windows-specific wording for the Mac's (elements carry their Mac text in data-mac).
+window.beam.deviceInfo().then(d => {
+  if (d.platform !== 'darwin') return;
+  document.body.classList.add('mac');
+  for (const n of document.querySelectorAll('[data-mac]')) n.textContent = n.dataset.mac;
+}).catch(() => {});

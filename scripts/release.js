@@ -8,8 +8,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { verifySignature } = require('../src/main/updater');
 
-const dist = path.join(__dirname, '..', 'dist');
-const files = fs.readdirSync(dist).filter(f => /\.(exe|json)$/.test(f) && !f.endsWith('__uninstaller.exe'));
+const dist = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '..', 'dist'); // ship-mac passes dist-mac
+const files = fs.readdirSync(dist).filter(f => /\.(exe|json|zip|dmg|sh)$/.test(f) && !f.endsWith('__uninstaller.exe'));
 const sums = `${files.map(f => `${crypto.createHash('sha256').update(fs.readFileSync(path.join(dist, f))).digest('hex')}  ${f}`).join('\n')}\n`;
 fs.writeFileSync(path.join(dist, 'SHA256SUMS.txt'), sums);
 console.log(sums);
@@ -22,4 +22,4 @@ if (!fs.existsSync(keyFile)) {
 const sig = crypto.sign(null, Buffer.from(sums), fs.readFileSync(keyFile)).toString('base64');
 if (!verifySignature(sums, sig)) throw new Error('Signing key does not match the public key built into the app.');
 fs.writeFileSync(path.join(dist, 'SHA256SUMS.txt.sig'), `${sig}\n`);
-console.log('Signed: dist/SHA256SUMS.txt.sig (verified against the built-in public key)');
+console.log('Signed: SHA256SUMS.txt.sig (verified against the built-in public key)');

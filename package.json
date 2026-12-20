@@ -1,8 +1,8 @@
 {
   "name": "beam-miner",
   "productName": "BEAM Miner",
-  "version": "0.5.3",
-  "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows. No developer fees, no telemetry.",
+  "version": "0.6.0",
+  "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows and macOS. No developer fees, no telemetry.",
   "main": "src/main/main.js",
   "author": "BEAM",
   "license": "GPL-3.0-or-later",
@@ -14,7 +14,9 @@
     "checksums": "node scripts/release.js",
     "sbom": "npm sbom --omit dev --sbom-format cyclonedx",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
-    "ship": "npm test && npm version patch --no-git-tag-version && npm run dist && npm run checksums"
+    "ship": "npm test && npm version patch --no-git-tag-version && npm run dist && npm run checksums",
+    "dist:mac": "electron-builder --mac --publish never",
+    "ship:mac": "node scripts/ship-mac.js"
   },
   "dependencies": {
     "systeminformation": "6.0.2"
@@ -50,6 +52,34 @@
     },
     "portable": {
       "artifactName": "BEAM-Miner-${version}-portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "BEAM-Miner-${version}-mac-${arch}.${ext}",
+      "minimumSystemVersion": "12.0"
+    },
+    "dmg": {
+      "artifactName": "BEAM-Miner-mac-${arch}.${ext}",
+      "writeUpdateInfo": false
     },
     "electronFuses": {
       "runAsNode": false,

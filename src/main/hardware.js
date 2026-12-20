@@ -70,8 +70,9 @@ function mergeGpus(controllers, nvidia) {
   return gpus.map((g, index) => ({ index, ...g }));
 }
 
-function aesSupport(flags, platform) {
+function aesSupport(flags, platform, arch = process.arch) {
   if (/(^|\s)aes(\s|$)/.test(flags)) return true;
+  if (platform === 'darwin' && arch === 'arm64') return true; // every Apple Silicon chip has the ARMv8 AES instructions
   return platform === 'windows' ? null : false;
 }
 
@@ -87,6 +88,7 @@ async function detect() {
       brand: `${cpu.manufacturer} ${cpu.brand}`.trim(), vendor: cpu.vendor,
       cores: cpu.physicalCores, threads: cpu.cores, baseGHz: cpu.speed,
       cacheL3Bytes: cpu.cache?.l3 ?? null,
+      performanceCores: cpu.performanceCores || null, // Apple Silicon P-cores (systeminformation reports them on macOS)
       // Windows exposes only a partial flag list, so a missing "aes" there means "unknown", not "absent".
       aes: aesSupport(flags, os.platform),
       tempAvailable: Number.isFinite(temp?.main),

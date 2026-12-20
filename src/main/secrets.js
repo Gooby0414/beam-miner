@@ -27,7 +27,7 @@ function createStore(file, safeStorage) {
   return {
     has: name => Boolean(read()[name]),
     set(name, value) {
-      if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows encryption (DPAPI) is unavailable; key not saved.');
+      if (!safeStorage.isEncryptionAvailable()) throw new Error(`${process.platform === 'darwin' ? 'macOS Keychain' : 'Windows'} encryption is unavailable; key not saved.`);
       const v = String(value).trim();
       if (/\s/.test(v)) throw new Error('API keys have no spaces. If you pasted several words, that is not an API key (and never paste a seed phrase anywhere).');
       if (!KEY_PATTERN.test(v)) throw new Error('That does not look like an API key (expected 20 to 512 characters, no spaces).');

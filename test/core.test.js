@@ -483,3 +483,22 @@ test('account: accounts from before v0.5.2 stay signed in but must sign in again
   const b = createAccount({ dataDir, secrets: { get: () => { throw new Error('DPAPI'); }, set() {}, clear() {} }, getRecord: () => ({ id: 'x' }), readOwnHistory: () => [] });
   b.start(); assert.equal(b.status().joined, false);
 });
+
+test('macOS: XMRig build per chip, Apple Silicon defaults, update assets', () => {
+  const { xmrigFor } = require('../src/main/engines');
+  assert.match(xmrigFor('darwin', 'arm64').url, /xmrig-6\.27\.0-macos-arm64\.tar\.gz$/);
+  assert.match(xmrigFor('darwin', 'x64').url, /macos-x64\.tar\.gz$/);
+  assert.equal(path.basename(xmrigFor('darwin', 'arm64').exe), 'xmrig');
+  assert.equal(path.basename(xmrigFor('win32', 'x64').exe), 'xmrig.exe');
+  assert.notEqual(xmrigFor('darwin', 'arm64').sha256, xmrigFor('darwin', 'x64').sha256);
+  assert.equal(aesSupport('', 'darwin', 'arm64'), true);
+  // M-series: mine on the performance cores, leave the efficiency cores for the user
+  const mac = rig({ os: { platform: 'darwin', arch: 'arm64' }, cpu: { threads: 10, performanceCores: 8, cacheL3Bytes: 0 } });
+  assert.equal(caps.defaultLimits(mac).cpuThreads, 8);
+  assert.equal(updater.assetName('mac', '0.6.0', 'arm64'), 'BEAM-Miner-0.6.0-mac-arm64.zip');
+  const h = 'b'.repeat(64);
+  const sums = ['0.6.0-mac-arm64.zip', '0.6.1-mac-x64.zip', '0.5.3-setup.exe'].map(n => `${h}  BEAM-Miner-${n}`).join('\n');
+  assert.equal(updater.latestInSums(sums, 'mac', 'arm64'), '0.6.0');
+  assert.equal(updater.latestInSums(sums, 'mac', 'x64'), '0.6.1');
+  assert.equal(updater.latestInSums(sums, 'setup'), '0.5.3');
+});

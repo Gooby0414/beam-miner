@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// npm run ship:mac — build on GitHub's macOS runner, sign the checksums here, publish the rolling "mac-beta" pre-release.
+// 1. HEAD must be pushed (the runner builds origin/main).  2. Runs .github/workflows/mac.yml and waits for it.
+// 3. Downloads the zips/dmgs, adds install.sh, writes + signs SHA256SUMS (release key stays on this PC).
+// 4. Points the mac-beta tag at HEAD and replaces the release's files. Installed Macs update themselves from it.
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const root = path.join(__dirname, '..');
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...opts }).trim();
+const gh = (...args) => sh('gh', args);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const TAG = 'mac-beta';
+const version = require('../package.json').version;
+
+(async () => {
+  sh('git', ['fetch', '-q', 'origin', 'main']);
+  const head = sh('git', ['rev-parse', 'HEAD']);
+  if (head !== sh('git', ['rev-parse', 'origin/main'])) throw new Error('Push your commits first: the macOS runner builds origin/main.');
+
+  const started = Date.now();
+  gh('workflow', 'run', 'mac.yml', '--ref', 'main');
+  let run = null;
+  for (let i = 0; i < 30 && !run; i++) {
+    await sleep(4000);
+    run = JSON.parse(gh('run', 'list', '--workflow', 'mac.yml', '--limit', '5', '--json', 'databaseId,headSha,createdAt'))
+      .find(r => r.headSha === head && Date.parse(r.createdAt) >= started - 60000);
+  }
+  if (!run) throw new Error('Could not find the macOS workflow run.');
+  console.log(`macOS build: run ${run.databaseId}, waiting (about 15 minutes)…`);
+  try { execFileSync('gh', ['run', 'watch', String(run.databaseId), '--exit-status', '--interval', '30'], { cwd: root, stdio: 'inherit' }); }
+  catch { throw new Error(`The macOS build failed. Logs: gh run view ${run.databaseId} --log-failed`); }
+
+  const out = path.join(root, 'dist-mac');
+  fs.rmSync(out, { recursive: true, force: true });
+  gh('run', 'download', String(run.databaseId), '-n', 'beam-miner-mac', '-D', out);
+  for (const f of fs.readdirSync(out)) if (/^smoke-|^engine-test/.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000)}`);
+  for (const a of ['arm64', 'x64']) {
+    if (!fs.existsSync(path.join(out, `BEAM-Miner-${version}-mac-${a}.zip`))) throw new Error(`Missing BEAM-Miner-${version}-mac-${a}.zip from the build.`);
+  }
+  fs.copyFileSync(path.join(root, 'scripts', 'install-mac.sh'), path.join(out, 'install.sh'));
+  for (const f of fs.readdirSync(out)) if (/^(smoke-|engine-test)/.test(f)) fs.renameSync(path.join(out, f), path.join(root, 'runtime', `mac-${f}`));
+  sh(process.execPath, [path.join('scripts', 'release.js'), out], { stdio: 'inherit' });
+  if (!fs.existsSync(path.join(out, 'SHA256SUMS.txt.sig'))) throw new Error('Not signed: the release key is missing, so Macs would refuse the update.');
+
+  let exists = true;
+  try { gh('release', 'view', TAG, '--json', 'tagName'); } catch { exists = false; }
+  if (!exists) {
+    gh('release', 'create', TAG, '--prerelease', '--target', head, '--title', 'BEAM Miner for macOS (beta)',
+      '--notes', 'Rolling macOS beta. Install: open Terminal and paste\n\n```\ncurl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/mac-beta/install.sh | bash\n```\n\nOr download the .dmg for your Mac (Apple Silicon = arm64, Intel = x64). Not notarized by Apple yet: after opening the dmg app once, go to System Settings > Privacy & Security > Open Anyway. Installed copies update themselves.');
+  } else {
+    sh('git', ['push', '-f', '-q', 'origin', `${head}:refs/tags/${TAG}`]);
+  }
+  const files = fs.readdirSync(out).filter(f => fs.statSync(path.join(out, f)).isFile());
+  for (const f of files) {
+    for (let i = 1; ; i++) {
+      try { gh('release', 'upload', TAG, path.join(out, f), '--clobber'); console.log(`uploaded ${f}`); break; }
+      catch (err) { if (i === 3) throw err; console.log(`retrying ${f}`); }
+    }
+  }
+  const stale = JSON.parse(gh('release', 'view', TAG, '--json', 'assets')).assets.map(a => a.name).filter(n => !files.includes(n));
+  for (const n of stale) gh('release', 'delete-asset', TAG, n, '--yes');
+  console.log(`\nPublished ${version} to ${TAG}. Install: curl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/${TAG}/install.sh | bash`);
+})().catch(err => { console.error(err.message); process.exit(1); });

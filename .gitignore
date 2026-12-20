@@ -11,3 +11,4 @@ runtime/
 account.json
 earnings.json
 peers/
+dist-mac/

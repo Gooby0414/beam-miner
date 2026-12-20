@@ -133,7 +133,7 @@
         <div class="grid g2">
           <div class="card">
             <h3>Resource limits</h3>
-            <p class="muted small">Used when mining. Mining stops automatically above the CPU temperature limit, where Windows reports CPU temperature.</p>
+            <p class="muted small" data-mac="Used when mining. Mining stops automatically above the CPU temperature limit where the system reports CPU temperature (most Macs don't, so BEAM relies on macOS's own heat protection there).">Used when mining. Mining stops automatically above the CPU temperature limit, where Windows reports CPU temperature.</p>
             <form id="limits-form" class="form">
               <label>CPU mining threads <input type="number" name="limits.cpuThreads" min="1" max="1024" placeholder="Recommended"><span class="hint" id="threads-hint"></span></label>
               <label>CPU temperature limit (°C) <input type="number" name="limits.cpuMaxTempC" min="50" max="95" required></label>
@@ -143,7 +143,7 @@
           </div>
           <div class="card">
             <h3>Gemini API key (optional)</h3>
-            <p class="muted small">Powers BEAM Intelligence. Mining works without it. Use your own key from Google AI Studio. It is encrypted with Windows DPAPI and only this Windows account can read it.</p>
+            <p class="muted small" data-mac="Powers BEAM Intelligence. Mining works without it. Use your own key from Google AI Studio. It is encrypted with your macOS Keychain and only your Mac account can read it.">Powers BEAM Intelligence. Mining works without it. Use your own key from Google AI Studio. It is encrypted with Windows DPAPI and only this Windows account can read it.</p>
             <div class="key-status" id="key-status">—</div>
             <form id="key-form" class="form">
               <label>API key <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>
@@ -153,7 +153,7 @@
           </div>
           <div class="card">
             <h3>Startup and privacy</h3>
-            <label class="toggle"><input type="checkbox" data-setting="startup.launchOnLogin"><span>Open BEAM Miner when I sign in to Windows</span></label>
+            <label class="toggle"><input type="checkbox" data-setting="startup.launchOnLogin"><span data-mac="Open BEAM Miner when I log in to my Mac">Open BEAM Miner when I sign in to Windows</span></label>
             <p class="muted small">Opening the app never starts mining by itself.</p>
             <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (hashrates, auto-switch tables, earnings, hardware; never your address or key)</span></label>
             <label class="toggle"><input type="checkbox" data-setting="notifications.enabled"><span>Notifications</span></label>
@@ -171,7 +171,7 @@
           </div>
           <div class="card">
             <h3>This PC</h3>
-            <p class="muted small">The name your other PCs show for this one on the Account page. Leave it empty to use the Windows PC name.</p>
+            <p class="muted small" data-mac="The name your other computers show for this one on the Account page. Leave it empty to use the Mac's name.">The name your other PCs show for this one on the Account page. Leave it empty to use the Windows PC name.</p>
             <form id="device-form" class="form">
               <label>Device name <input type="text" name="device.name" maxlength="64" spellcheck="false"></label>
               <div class="form-actions"><button class="btn primary" type="submit">Save name</button><span class="form-msg" id="device-msg"></span></div>
@@ -196,7 +196,7 @@
               <p class="small" id="hp-text"></p>
               <button class="btn" id="hp-enable">Turn on huge pages</button>
             </div>
-            <p class="sub">Downloaded only from XMRig's official GitHub release and checked against its published SHA-256. Windows Security flags every miner as a "Trojan". The Allow button excludes only the engine folder, after a Windows admin prompt you approve.</p>
+            <p class="sub" data-mac="Downloaded only from XMRig's official GitHub release (the macOS build for your chip) and checked against its published SHA-256. On a Mac only XMRig runs: Mac GPUs and the NVIDIA engines have nothing worth mining.">Downloaded only from XMRig's official GitHub release and checked against its published SHA-256. Windows Security flags every miner as a "Trojan". The Allow button excludes only the engine folder, after a Windows admin prompt you approve.</p>
           </div>
           <div class="card">
             <h3>2. Where your earnings go</h3>
@@ -281,7 +281,7 @@
             <div class="form-actions"><button class="btn primary" type="submit">Sign in on this PC</button><span class="small" id="acct-msg" role="status"></span></div>
           </form>
           <ul class="muted small acct-facts">
-            <li>Your password never leaves this PC. It's turned into an encryption key, kept with Windows encryption like your Gemini key.</li>
+            <li>Your password never leaves this PC. It's turned into an encryption key, kept with Windows encryption (the Keychain on a Mac) like your Gemini key.</li>
             <li>Your mining pays to this address. It's checked for typos before anything starts.</li>
             <li>Use a BTC address you control, like the receiving address in Robinhood or any Bitcoin wallet. Never type a seed phrase or wallet password here or anywhere in BEAM Miner.</li>
             <li>Honest limit: pools publish speed and earnings for any address, so anyone who knows your address can see those on the pools' own sites. No app can hide that part.</li>
@@ -299,7 +299,7 @@
           </div>
           <div class="card">
             <h3>Link my other PCs <span class="tag plain">Beta</span></h3>
-            <p class="muted small">On by default. Every PC signed in with the same address and password shows up here, in Profitability and in Analytics. PCs on the same home network share live status, temperatures and history, encrypted with your password; a PC without it can't read anything or join. Windows will ask once whether BEAM Miner can use your network: allow it on private networks. Turn it off and this PC opens no network ports and sends nothing on your network.</p>
+            <p class="muted small">On by default. Every PC signed in with the same address and password shows up here, in Profitability and in Analytics. PCs on the same home network share live status, temperatures and history, encrypted with your password; a PC without it can't read anything or join. Windows (or the macOS firewall, if it's on) asks once whether BEAM Miner can use your network: allow it. Turn it off and this PC opens no network ports and sends nothing on your network.</p>
             <form class="form"><label class="toggle"><input type="checkbox" id="acct-lan"> <span>Link my other PCs on this network</span></label></form>
           </div>
           <div class="card" id="acct-blocked-card" hidden><h3>Removed PCs</h3><p class="muted small">These PCs know your password but you removed them here, so this PC ignores them.</p><ul id="acct-blocked"></ul></div>

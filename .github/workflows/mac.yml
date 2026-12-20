@@ -1,0 +1,50 @@
+name: macOS build
+# Builds BEAM Miner for Apple Silicon and Intel Macs on GitHub's free macOS runner, then checks it really runs:
+# signature, app launch (window + hardware detection), and the official XMRig engines for both chips.
+# The release key never leaves the owner's PC: scripts/ship-mac.js downloads these files and signs SHA256SUMS locally.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest   # Apple Silicon
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm test
+      - run: npm run dist:mac
+      - name: Install Rosetta (to launch the Intel build too)
+        run: softwareupdate --install-rosetta --agree-to-license || true
+      - name: Check signatures and launch both builds
+        run: |
+          set -e
+          ls -la dist
+          for d in mac-arm64 mac; do
+            app="dist/$d/BEAM Miner.app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            out="$PWD/smoke-$d.json"
+            BEAM_SMOKE_OUT="$out" "$app/Contents/MacOS/BEAM Miner" > "smoke-$d.log" 2>&1 &
+            pid=$!
+            for i in $(seq 1 90); do [ -f "$out" ] && break; sleep 1; done
+            kill $pid 2>/dev/null || true
+            cat "smoke-$d.log" | tail -20
+            test -f "$out" || { echo "$d build did not start"; exit 1; }
+            cat "$out"
+          done
+      - name: Engine test (official XMRig for both chips, RandomX benchmark)
+        run: node scripts/mac-engines-check.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beam-miner-mac
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            smoke-*.json
+            smoke-*.log
+            engine-test.json

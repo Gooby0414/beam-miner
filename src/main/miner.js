@@ -149,8 +149,10 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   function killStray() {
     try {
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-      const out = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
-      if (/xmrig\.exe|SRBMiner-MULTI\.exe/i.test(out)) process.kill(pid);
+      const out = process.platform === 'win32'
+        ? execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
+        : execFileSync('/bin/ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' });
+      if (/xmrig(\.exe)?\s*"?$|xmrig\.exe|SRBMiner-MULTI\.exe/im.test(out)) process.kill(pid);
     } catch { /* nothing to clean up */ }
     fs.rmSync(pidFile, { force: true });
   }
