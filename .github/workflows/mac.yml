@@ -27,12 +27,16 @@ jobs:
           for d in mac-arm64 mac; do
             app="dist/$d/BEAM Miner.app"
             codesign --verify --deep --strict --verbose=2 "$app"
+            if [ "$d" = mac ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              echo "::warning::Rosetta is not available on this runner, so the Intel build was signature-checked but not launched."
+              continue
+            fi
             out="$PWD/smoke-$d.json"
             BEAM_SMOKE_OUT="$out" "$app/Contents/MacOS/BEAM Miner" > "smoke-$d.log" 2>&1 &
             pid=$!
-            for i in $(seq 1 90); do [ -f "$out" ] && break; sleep 1; done
+            for i in $(seq 1 300); do [ -f "$out" ] && break; sleep 1; done   # first launch under Rosetta translates the whole framework
             kill $pid 2>/dev/null || true
-            cat "smoke-$d.log" | tail -20
+            tail -20 "smoke-$d.log"
             test -f "$out" || { echo "$d build did not start"; exit 1; }
             cat "$out"
           done

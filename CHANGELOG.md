@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.0
+- macOS beta (Apple Silicon and Intel), from the rolling `mac-beta` release. Install with one Terminal line (`curl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/mac-beta/install.sh | bash`), which checks the SHA-256, or the .dmg.
+- On a Mac only XMRig runs (official macOS build for your chip, pinned SHA-256). SRBMiner and the NVIDIA CUDA plugin stay Windows-only: there are no Mac builds of them, and Mac GPUs have nothing that earns more than it costs.
+- Apple Silicon mines on the performance cores by default, so the efficiency cores stay free for you.
+- Macs update themselves from the same Ed25519-signed checksums as Windows; the new app is swapped in when BEAM Miner closes.
+- Not notarized by Apple (no paid developer account), so the .dmg needs System Settings > Privacy & Security > Open Anyway the first time. The Terminal install doesn't.
+
 ## 0.5.3
 - Dashboard: Estimated revenue (this PC's pay rate right now) and Confirmed rewards (lifetime, from the pools) now show real numbers. Removed the Build status card; recommendations are now short per-PC tips.
 

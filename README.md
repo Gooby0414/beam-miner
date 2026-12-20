@@ -4,9 +4,9 @@
 
 BEAM Miner is a free, open-source cryptocurrency mining manager for Windows. It finds what your PC can mine, runs vetted mining engines, compares real net profit, and pays out to wallets you choose. There is **no developer fee, no telemetry, and no remote access**.
 
-> **Status: public preview (v0.5.3). Windows 10/11, CPU and NVIDIA GPU mining, paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Free, open source, 0% developer fee.** AMD GPU mining telemetry, schedules and macOS are not built yet.
+> **Status: public preview (v0.5.3). Windows 10/11, CPU and NVIDIA GPU mining, paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Free, open source, 0% developer fee.** macOS is in beta (CPU mining with XMRig). AMD GPU mining telemetry and schedules are not built yet.
 >
-> **Downloads:** Windows 10/11 only. macOS: coming soon (no date).
+> **Downloads:** Windows 10/11 ([latest release](https://github.com/Gooby0414/beam-miner/releases/latest)). macOS beta: open Terminal and paste `curl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/mac-beta/install.sh | bash` ([mac-beta release](https://github.com/Gooby0414/beam-miner/releases/tag/mac-beta)).
 
 ## What works today (v0.2.0)
 - Hardware detection: CPU, RAM, OS, NVIDIA GPUs (accurate VRAM via `nvidia-smi`), AMD/Intel GPUs (via Windows WMI)
@@ -20,7 +20,7 @@ BEAM Miner is a free, open-source cryptocurrency mining manager for Windows. It 
 - Signed auto-updates: install once, then new versions download, get verified against BEAM's Ed25519 signature, and install with one click (you can turn auto-check off)
 
 ## Not done yet
-Schedules and gaming mode, AMD live telemetry, macOS. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Schedules and gaming mode, AMD live telemetry, Apple notarization for the Mac build. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Known issues
 - CPU temperature isn't readable on most Windows PCs without a kernel sensor driver (deliberately not installed). The app shows "not readable" instead.

@@ -81,6 +81,10 @@ async function detect() {
     si.cpu(), si.cpuFlags(), si.mem(), si.graphics(), si.osInfo(), si.cpuTemperature().catch(() => null),
   ]);
   const nvidia = await queryNvidia();
+  let pCores = cpu.performanceCores || null;
+  if (!pCores && os.platform === 'darwin' && os.arch === 'arm64') { // fallback when the I/O registry doesn't list CPU clusters
+    pCores = await run('/usr/sbin/sysctl', ['-n', 'hw.perflevel0.physicalcpu'], { timeout: 3000 }).then(r => parseInt(r.stdout, 10) || null).catch(() => null);
+  }
   return {
     detectedAt: new Date().toISOString(),
     os: { platform: os.platform, distro: os.distro, release: os.release, arch: os.arch },
@@ -88,7 +92,7 @@ async function detect() {
       brand: `${cpu.manufacturer} ${cpu.brand}`.trim(), vendor: cpu.vendor,
       cores: cpu.physicalCores, threads: cpu.cores, baseGHz: cpu.speed,
       cacheL3Bytes: cpu.cache?.l3 ?? null,
-      performanceCores: cpu.performanceCores || null, // Apple Silicon P-cores (systeminformation reports them on macOS)
+      performanceCores: pCores, // Apple Silicon P-cores
       // Windows exposes only a partial flag list, so a missing "aes" there means "unknown", not "absent".
       aes: aesSupport(flags, os.platform),
       tempAvailable: Number.isFinite(temp?.main),
