@@ -19,9 +19,11 @@ const version = require('../package.json').version;
   const head = sh('git', ['rev-parse', 'HEAD']);
   if (head !== sh('git', ['rev-parse', 'origin/main'])) throw new Error('Push your commits first: the macOS runner builds origin/main.');
 
+  // `npm run ship:mac -- <run id>` publishes an already finished build instead of starting a new one.
+  const reuse = process.argv[2];
   const started = Date.now();
-  gh('workflow', 'run', 'mac.yml', '--ref', 'main');
-  let run = null;
+  if (!reuse) gh('workflow', 'run', 'mac.yml', '--ref', 'main');
+  let run = reuse ? { databaseId: reuse } : null;
   for (let i = 0; i < 30 && !run; i++) {
     await sleep(4000);
     run = JSON.parse(gh('run', 'list', '--workflow', 'mac.yml', '--limit', '5', '--json', 'databaseId,headSha,createdAt'))
@@ -35,6 +37,8 @@ const version = require('../package.json').version;
   const out = path.join(root, 'dist-mac');
   fs.rmSync(out, { recursive: true, force: true });
   gh('run', 'download', String(run.databaseId), '-n', 'beam-miner-mac', '-D', out);
+  const sub = path.join(out, 'dist'); // the artifact keeps the zips/dmgs under dist/
+  if (fs.existsSync(sub)) { for (const f of fs.readdirSync(sub)) fs.renameSync(path.join(sub, f), path.join(out, f)); fs.rmdirSync(sub); }
   for (const f of fs.readdirSync(out)) if (/^smoke-|^engine-test/.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000)}`);
   for (const a of ['arm64', 'x64']) {
     if (!fs.existsSync(path.join(out, `BEAM-Miner-${version}-mac-${a}.zip`))) throw new Error(`Missing BEAM-Miner-${version}-mac-${a}.zip from the build.`);
