@@ -2,12 +2,25 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.5 (Windows and macOS): security retest fixes
+From a second 14-agent security review.
+- Mac releases: every file in the Mac app, zip and dmg is now checked against the official Electron release and this source before it's signed (before, only the app code was), so a tampered build machine can't slip code into everyone's update.
+- Signed checksum lists now name their version, so an old signed release can't be served as a new one. The Mac updater checks the download again and verifies the app's signature before swapping it in.
+- Mining engines and every DLL beside them are checked again right before each launch; a DLL added next to an engine is refused. Engines installed before 0.6.5 are downloaded and checked once more automatically.
+- XMRig no longer reloads its config file if another program rewrites it while mining.
+- Payout address: only the encrypted copy is trusted; if it's missing, the address on this PC has to be confirmed again, and a cancelled or failed sign-in no longer saves it.
+- PC linking: a network counts as home only after a real two-way sync with your PC on it; fake PCs are limited (3 new per 10 minutes, unseen PCs forgotten after 30 days, total history capped at 64 MB); one PC can't flood the others; blocked PCs can't return with a capitalised id; announces no longer reveal the PC name's length.
+- Shared settings from another PC can only lower temperature limits, never raise them, and can't make the auto-switch skip every algorithm. Sending data to Gemini is no longer shared: each PC decides.
+- New default worker name is beam-xxxxxx instead of the computer's name (pools show worker names publicly). Existing names are kept.
+- Packaged apps refuse debugging switches, close developer tools, and on macOS the View menu (with Developer Tools) is gone. Only the app's own page can call the app.
+- Smaller fixes: full paths for tasklist and nvidia-smi, folder settings must be plain local paths, no DYLD_/LD_ variables passed to engines, leftover Mac update copies are removed, Transparency page lists every stored secret.
+
 ## 0.6.4 (Windows and macOS): security hardening
 From a 14-agent security review. None of these could be reached by a stranger over the internet.
 - The app refuses to start if its own code files were changed (Electron asar integrity), and Macs now use the hardened runtime, so other programs can't inject code into it.
 - Mining engines are checked against hashes built into the app, not a file stored next to them.
 - The payout address is also kept encrypted; editing settings.json alone can no longer change where mining pays without the confirmation dialog.
-- Mining traffic to unMineable and MoneroOcean is encrypted (TLS), with the old port as a fallback.
+- Mining traffic to unMineable and MoneroOcean is encrypted (TLS), with the old port as a fallback. Pools use self-signed certificates, so this stops passive eavesdropping only, not an active attacker on the network.
 - PC linking: no longer broadcasts anything derived from your address; after linking, a PC only announces itself on networks where it has met your other PCs; one device can't tie up the sync port; a PC whose clock runs ahead can't block your changes. New passwords need 14+ characters.
 - Automatic updates are no longer a shared setting: another PC can't switch off this PC's updates.
 - Mac updates put the old app back if an update can't be installed, instead of retrying in a loop.

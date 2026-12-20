@@ -18,6 +18,8 @@ const version = require('../package.json').version;
   sh('git', ['fetch', '-q', 'origin', 'main']);
   const head = sh('git', ['rev-parse', 'HEAD']);
   if (head !== sh('git', ['rev-parse', 'origin/main'])) throw new Error('Push your commits first: the macOS runner builds origin/main.');
+  // The build is checked against this checkout, so it has to be exactly the pushed commit.
+  if (sh('git', ['status', '--porcelain', '--untracked-files=no'])) throw new Error('Commit or stash your changes first: the Mac build is verified against this checkout.');
 
   // `npm run ship:mac -- <run id>` publishes an already finished build instead of starting a new one.
   const reuse = process.argv[2];
@@ -34,6 +36,11 @@ const version = require('../package.json').version;
   const info = JSON.parse(gh('run', 'view', String(run.databaseId), '--json', 'headSha,headBranch,workflowName,event'));
   if (info.headSha !== head || info.headBranch !== 'main' || info.workflowName !== 'macOS build' || info.event !== 'workflow_dispatch')
     throw new Error(`Run ${run.databaseId} is not a macOS build of this commit on main (${info.workflowName}, ${info.headBranch}, ${info.headSha.slice(0, 7)}).`);
+  // Started by you, first attempt: a re-run by someone else with repo access could have changed the workflow inputs.
+  const me = gh('api', 'user', '--jq', '.login');
+  const api = JSON.parse(gh('api', `repos/Gooby0414/beam-miner/actions/runs/${run.databaseId}`));
+  if (api.run_attempt !== 1 || api.triggering_actor?.login !== me || api.actor?.login !== me || api.path !== '.github/workflows/mac.yml')
+    throw new Error(`Run ${run.databaseId} was not started by ${me} on its first attempt; not signing it.`);
   console.log(`macOS build: run ${run.databaseId}, waiting (about 15 minutes)…`);
   try { execFileSync('gh', ['run', 'watch', String(run.databaseId), '--exit-status', '--interval', '30'], { cwd: root, stdio: 'inherit' }); }
   catch { throw new Error(`The macOS build failed. Logs: gh run view ${run.databaseId} --log-failed`); }
@@ -43,7 +50,7 @@ const version = require('../package.json').version;
   gh('run', 'download', String(run.databaseId), '-n', 'beam-miner-mac', '-D', out);
   const sub = path.join(out, 'dist'); // the artifact keeps the zips/dmgs under dist/
   if (fs.existsSync(sub)) { for (const f of fs.readdirSync(sub)) fs.renameSync(path.join(sub, f), path.join(out, f)); fs.rmdirSync(sub); }
-  for (const f of fs.readdirSync(out)) if (/^smoke-|^engine-test/.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000)}`);
+  for (const f of fs.readdirSync(out)) if (/^smoke-|^engine-test/.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?')}`); // no terminal escape codes from the runner
   // Sign only the files we expect: anything else in the artifact is deleted, never signed or uploaded.
   const expected = ['arm64', 'x64'].flatMap(a => [`BEAM-Miner-${version}-mac-${a}.zip`, `BEAM-Miner-mac-${a}.dmg`]);
   for (const f of expected) if (!fs.existsSync(path.join(out, f))) throw new Error(`Missing ${f} from the build.`);

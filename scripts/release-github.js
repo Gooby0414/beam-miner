@@ -25,6 +25,10 @@ for (const a of ['arm64', 'x64']) { take('dist-mac', `BEAM-Miner-${version}-mac-
 take('dist-mac', 'install.sh');
 fs.copyFileSync(path.join(out, `BEAM-Miner-${version}-setup.exe`), path.join(out, 'BEAM-Miner-Setup.exe')); // the website's one-click link
 
+// Check the Mac files again right before they're signed: dist-mac sat on disk since ship:mac.
+const problems = require('./verify-mac-build').verifyFolder(out);
+if (fs.readFileSync(path.join(out, 'install.sh'), 'utf8') !== fs.readFileSync(path.join(root, 'scripts', 'install-mac.sh'), 'utf8').replace(/\r\n/g, '\n')) problems.push('install.sh differs from scripts/install-mac.sh');
+if (problems?.length) throw new Error(`Mac build check failed:\n${problems.join('\n')}`);
 execFileSync(process.execPath, [path.join(root, 'scripts', 'release.js'), out], { stdio: 'inherit' });
 if (!fs.existsSync(path.join(out, 'SHA256SUMS.txt.sig'))) throw new Error('Not signed: installed apps would refuse this update.');
 

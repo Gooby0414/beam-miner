@@ -461,6 +461,17 @@ test('account: hostile peers who know the password are cleaned up or refused (au
   // a later real sample still gets in (history can't be frozen by a future timestamp)
   assert.equal(await send(seal(enc, { from: peer, t: Date.now(), samples: [{ t: Date.now(), cpu: { algo: 'rx', hs: 100, sats: 5 } }] })), 200);
   assert.equal(a.peerHistory(peer, 0).length, 2);
+  // 0.6.5: a blocked PC can't come back with its id in capitals
+  a.block(peer);
+  assert.equal(await send(seal(enc, { from: peer.toUpperCase(), t: Date.now() })), 403);
+  a.unblock(peer);
+  // 0.6.5: at most 3 new PCs per 10 minutes, so fake PCs can't fill the 32 slots at once
+  const ids = [1, 2, 3, 4].map(i => `3333333${i}-3333-4333-8333-333333333333`);
+  const codes = []; for (const id of ids) codes.push(await send(seal(enc, { from: id, t: Date.now() })));
+  assert.deepEqual(codes, [200, 200, 403, 403], 'peer already took one of the three new slots');
+  // 0.6.5: one PC can't flood (30 messages a minute)
+  let last = 0; for (let i = 0; i < 31; i++) last = await send(seal(enc, { from: ids[0], t: Date.now() }));
+  assert.equal(last, 403);
   // Remove can't reach files outside peers/
   a.block('../history'); a.unblock('../../x');
   assert.ok(fs.existsSync(path.join(dataDir, 'history.jsonl')));
@@ -573,5 +584,33 @@ test('engines: a swapped engine is caught even if its pin file is rewritten', as
   fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ exeSha256: crypto.createHash('sha256').update('malware').digest('hex') }));
   assert.equal((await createEngines(base, engine).status()).state, 'tampered');
   fs.writeFileSync(path.join(dir, 'x.exe'), 'official');
-  assert.equal((await createEngines(base, engine).status()).state, 'ready');
+  assert.equal((await createEngines(base, engine).status()).state, 'outdated', 'a pin from before 0.6.5 has no file list: install again');
+  const h = t => crypto.createHash('sha256').update(t).digest('hex');
+  fs.writeFileSync(path.join(dir, 'x.dll'), 'plugin');
+  fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ exeSha256: h('official'), files: { 'x.exe': h('official'), 'x.dll': h('plugin') } }));
+  const e = createEngines(base, engine);
+  assert.equal((await e.status()).state, 'ready');
+  assert.equal(e.verifySync(), true);
+  fs.writeFileSync(path.join(dir, 'config.json'), '{}'); // data files may change (not runnable)
+  assert.equal(e.verifySync(), true);
+  fs.writeFileSync(path.join(dir, 'version.dll'), 'planted'); // DLL hijack beside the engine
+  assert.throws(() => e.verifySync(), /version.dll was added or changed/);
+  fs.rmSync(path.join(dir, 'version.dll'));
+  fs.writeFileSync(path.join(dir, 'x.dll'), 'swapped');
+  assert.throws(() => e.verifySync(), /x.dll was added or changed/);
+  fs.writeFileSync(path.join(dir, 'x.dll'), 'plugin');
+  fs.writeFileSync(path.join(dir, 'x.exe'), 'malware'); // swapped after the last status() check
+  assert.throws(() => e.verifySync(), /changed since it was verified/);
+});
+
+test('miner: a failed pre-launch check stops instead of running the engine', () => {
+  const { createMiner } = require('../src/main/miner');
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-mv-'));
+  let ev = null;
+  const m = createMiner({ device: 'cpu', exePath: path.join(workDir, 'none.exe'), workDir, onEvent: e => { ev = e; }, verify: () => { throw new Error('X changed'); } });
+  m.start({ address: '44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A', worker: 'w', threads: 1 });
+  assert.equal(ev, 'stopped');
+  assert.match(m.status().error, /X changed/);
+  assert.equal(m.status().running, false);
+  m.stop();
 });

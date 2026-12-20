@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24, cache: npm }
-      - run: npm ci
+      - run: npm ci --ignore-scripts   # no package install scripts run; Electron's download is the one below, on purpose
       - run: node node_modules/electron/install.js
       - run: npm test
       - run: npm run dist:mac
@@ -31,8 +31,8 @@ jobs:
               echo "::warning::Rosetta is not available on this runner, so the Intel build was signature-checked but not launched."
               continue
             fi
-            out="$PWD/smoke-$d.json"
-            BEAM_SMOKE_OUT="$out" "$app/Contents/MacOS/BEAM Miner" > "smoke-$d.log" 2>&1 &
+            out="${TMPDIR%/}/smoke-$d.json"   # a packaged app writes its smoke report only inside the temp folder
+            BEAM_SMOKE_OUT="$out" "$app/Contents/MacOS/BEAM Miner" --beam-smoke > "smoke-$d.log" 2>&1 &
             pid=$!
             for i in $(seq 1 120); do [ -f "$out" ] && break; sleep 1; done   # first launch under Rosetta translates the whole framework
             kill $pid 2>/dev/null || true
@@ -42,7 +42,16 @@ jobs:
               if [ "$d" = mac ]; then echo "::warning::Intel build did not finish loading under Rosetta on the virtual runner (signature valid)."; continue; fi
               echo "$d build did not start"; exit 1
             fi
-            cat "$out"
+            cat "$out"; cp "$out" .
+            grep -q '"ipc": true' "$out" || { echo "$d build: the page could not reach the main process"; exit 1; }
+          done
+      - name: The update zips unpack to a valid signature (what the in-app updater checks before swapping)
+        run: |
+          set -e
+          for z in dist/*-mac-*.zip; do
+            t=$(mktemp -d); /usr/bin/ditto -x -k "$z" "$t"
+            codesign --verify --deep --strict --verbose=2 "$t/BEAM Miner.app"
+            rm -rf "$t"
           done
       - name: Engine test (official XMRig for both chips, RandomX benchmark)
         run: node scripts/mac-engines-check.js

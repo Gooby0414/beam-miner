@@ -68,6 +68,20 @@ const sha256File = file => new Promise((resolve, reject) => {
   fs.createReadStream(file).on('data', d => h.update(d)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
 });
 
+const sha256Sync = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+// Files Windows or macOS will load or run: a planted DLL beside the engine is as bad as a swapped engine.
+const RUNNABLE = /\.(exe|dll|sys|com|bat|cmd|ps1|vbs|js|msi|scr|cpl|ocx|dylib|so|sh)$/i;
+/** Relative paths of every runnable file under dir (on a Mac also anything marked executable). */
+function runnableFiles(dir, rel = '') {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+    const r = path.join(rel, e.name);
+    if (e.isDirectory()) out.push(...runnableFiles(dir, r));
+    else if (RUNNABLE.test(e.name) || (IS_MAC && (fs.statSync(path.join(dir, r)).mode & 0o111)) || e.isSymbolicLink()) out.push(r);
+  }
+  return out;
+}
+
 function createEngines(baseDir, engine = XMRIG) {
   const dir = path.join(baseDir, 'engines', engine.id, engine.version);
   const exePath = path.join(dir, engine.exe);
@@ -81,8 +95,10 @@ function createEngines(baseDir, engine = XMRIG) {
     if (!fs.existsSync(pinFile)) return blocked ? { ...base, state: 'blocked', message: BLOCKED } : { ...base, state: 'not-installed' };
     if (!fs.existsSync(exePath)) return { ...base, state: 'removed', message: `${path.basename(exePath)} is gone. Antivirus most likely quarantined it.` };
     // The expected hash is built into the app (taken from the official archive), not read from a file another program could rewrite.
-    // shortcut: only the main exe is hashed, not the DLLs beside it; hash every extracted file if engines ever get swapped that way.
     if (await sha256File(exePath) !== engine.exeSha256) return { ...base, state: 'tampered', message: `${path.basename(exePath)} changed since it was verified. Reinstall it.` };
+    let pin = null;
+    try { pin = JSON.parse(fs.readFileSync(pinFile, 'utf8')); } catch { /* unreadable: install again */ }
+    if (!pin?.files) return { ...base, state: 'outdated', message: `Checking ${engine.name}'s files once more (installs from before 0.6.5 didn't record them).` };
     return { ...base, state: 'ready', exePath };
   }
 
@@ -111,7 +127,9 @@ function createEngines(baseDir, engine = XMRIG) {
       } catch { /* antivirus locked or removed the archive */ }
       blocked = !fs.existsSync(exePath);
       if (blocked) return status();
-      fs.writeFileSync(pinFile, JSON.stringify({ version: engine.version, exeSha256: await sha256File(exePath), installedAt: new Date().toISOString() }));
+      // Every runnable file in the verified archive, so a DLL added or changed later is caught before each launch.
+      const files = Object.fromEntries(runnableFiles(dir).map(r => [r.split(path.sep).join('/'), sha256Sync(path.join(dir, r))]));
+      fs.writeFileSync(pinFile, JSON.stringify({ version: engine.version, exeSha256: await sha256File(exePath), files, installedAt: new Date().toISOString() }));
       return status();
     } finally {
       busy = false;
@@ -129,7 +147,24 @@ function createEngines(baseDir, engine = XMRIG) {
     return folder;
   }
 
-  return { status, install, requestDefenderExclusion, dir };
+  /**
+   * Right before a launch: the engine still matches the hash built into this app, and every runnable file beside it is one
+   * that came out of the verified archive, unchanged. Throws otherwise.
+   * shortcut: the file list sits in installed.json, which another program running as this user could rewrite along with a DLL;
+   * such a program can already do anything this user can.
+   */
+  function verifySync() {
+    if (!fs.existsSync(exePath) || sha256Sync(exePath) !== engine.exeSha256) throw new Error(`${engine.name} changed since it was verified. Press Start again to reinstall it.`);
+    const files = JSON.parse(fs.readFileSync(pinFile, 'utf8')).files;
+    if (!files) throw new Error(`${engine.name} needs a one-time check. Press Start again.`);
+    for (const r of runnableFiles(dir)) {
+      const k = r.split(path.sep).join('/');
+      if (files[k] !== sha256Sync(path.join(dir, r))) throw new Error(`${engine.name}: ${k} was added or changed after install, so it won't run. Press Start again to reinstall it.`);
+    }
+    return true;
+  }
+
+  return { status, install, requestDefenderExclusion, dir, verifySync };
 }
 
 // ---- Huge pages (Windows "Lock pages in memory") ----

@@ -42,6 +42,9 @@ function parseSums(text) {
   return map;
 }
 
+/** The release version a signed checksum file was made for (its '# version X.Y.Z' line), or null. */
+const signedVersion = text => text.match(/^# version (\d+\.\d+\.\d+)\r?$/m)?.[1] ?? null;
+
 function verifySignature(text, sigBase64, publicKeyPem = RELEASE_PUBLIC_KEY) {
   try {
     return crypto.verify(null, Buffer.from(text, 'utf8'), publicKeyPem, Buffer.from(sigBase64.trim(), 'base64'));
@@ -147,6 +150,7 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       if (kind === 'mac' && !macCanReplace()) { set({ status: 'available', latest, message: `Version ${latest} is out. Move BEAM Miner into Applications (or run the install command again) so it can update itself.` }); return state; }
 
       if (!verifySignature(rel.sums, rel.sig)) throw new Error('The update signature is invalid. The update was refused.');
+      if (signedVersion(rel.sums) !== latest) throw new Error(`The signed checksums are not for version ${latest}. The update was refused.`);
       const exe = assetName(kind, latest);
       const expected = parseSums(rel.sums).get(exe);
       if (!expected) throw new Error(`${exe} is not in the signed checksum list.`);
@@ -155,7 +159,11 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       const dir = path.join(app.getPath('userData'), 'updates'); // not the shared temp folder
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, exe);
-      if (fs.existsSync(`${file}.failed`)) { set({ status: 'available', latest, message: `Version ${latest} could not be installed automatically. Run the install command again to update.` }); return state; }
+      // Old downloads and markers for other versions go; a failed Mac swap waits a day before trying again.
+      for (const f of fs.readdirSync(dir)) if (f !== exe && f !== `${exe}.failed`) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+      const failed = `${file}.failed`;
+      if (kind !== 'mac' || (fs.existsSync(failed) && Date.now() - fs.statSync(failed).mtimeMs > 86400000)) fs.rmSync(failed, { force: true });
+      if (fs.existsSync(failed)) { set({ status: 'available', latest, message: `Version ${latest} could not be installed automatically. Run the install command again to update.` }); return state; }
       if (await rel.fetch(file) !== expected) {
         fs.rmSync(file, { force: true });
         throw new Error('The update file does not match the signed checksum. It was deleted.');
@@ -177,18 +185,22 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     installing = true;
     if (kind === 'mac') {
       // A small shell script waits for this app to exit, swaps in the verified bundle, and reopens it if asked.
-      // Paths go in as arguments ($1..$4), never pasted into the script text.
+      // Paths and the hash go in as arguments ($1..$5), never pasted into the script text.
       const script = [
-        'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
+        // Wait up to 5 minutes for this app to exit (a reused PID can't keep the script waiting forever).
+        'n=0; while kill -0 "$1" 2>/dev/null; do sleep 0.5; n=$((n+1)); [ $n -gt 600 ] && exit 0; done',
         // Any failure puts the old app back (never leaves the user with no app) and leaves "<zip>.failed", so it isn't retried in a loop.
-        'ok=0; t="$(mktemp -d)"',
-        '/usr/bin/ditto -x -k "$2" "$t" && [ -d "$t/BEAM Miner.app" ] && rm -rf "$3.old" && mv "$3" "$3.old" && { mv "$t/BEAM Miner.app" "$3" && ok=1 || mv "$3.old" "$3"; }',
-        'if [ $ok = 1 ]; then rm -rf "$3.old" "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; else touch "$2.failed"; fi',
+        // The zip is hashed again (it sat on disk while the app quit), unpacked next to the app (same disk, so the moves are
+        // atomic renames) and its signature checked before the swap. The old app is kept as "<app>.old-<pid>" until the new
+        // one has started once (main.js removes it then).
+        'ok=0; t="$(dirname "$3")/.beam-update-$$"; old="$3.old-$$"; rm -rf "$t"',
+        '[ "$(/usr/bin/shasum -a 256 "$2" | cut -d" " -f1)" = "$5" ] && /usr/bin/ditto -x -k "$2" "$t" && [ -d "$t/BEAM Miner.app" ] && /usr/bin/codesign --verify --deep --strict "$t/BEAM Miner.app" 2>/dev/null && mv "$3" "$old" && { mv "$t/BEAM Miner.app" "$3" && ok=1 || { rm -rf "$3"; mv "$old" "$3"; }; }',
+        'if [ $ok = 1 ]; then rm -f "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; else touch "$2.failed"; fi',
         'rm -rf "$t"',
         '[ "$4" = 1 ] && /usr/bin/open "$3"',
         'exit 0',
       ].join('\n');
-      spawn('/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0'], { detached: true, stdio: 'ignore' }).unref();
+      spawn('/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0', readyHash], { detached: true, stdio: 'ignore' }).unref();
     } else if (kind === 'setup') {
       // electron-builder NSIS flags: silent in-place update; --force-run starts the app again afterwards.
       spawn(readyFile, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])], { detached: true, stdio: 'ignore' }).unref();
@@ -196,6 +208,7 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       // ponytail: the old portable exe is left next to the new one for the user to delete; self-replacing a running exe needs a helper process.
       const target = path.join(process.env.PORTABLE_EXECUTABLE_DIR, path.basename(readyFile));
       fs.copyFileSync(readyFile, target);
+      if (crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== readyHash) { fs.rmSync(target, { force: true }); installing = false; return false; }
       spawn(target, [], { detached: true, stdio: 'ignore' }).unref();
     } else {
       installing = false; // portable builds only update on an explicit restart
@@ -221,4 +234,4 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
   };
 }
 
-module.exports = { createUpdater, isNewer, parseSums, latestInSums, verifySignature, assetName, REPO, RELEASE_PUBLIC_KEY };
+module.exports = { createUpdater, isNewer, parseSums, latestInSums, verifySignature, signedVersion, assetName, REPO, RELEASE_PUBLIC_KEY };

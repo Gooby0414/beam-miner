@@ -110,12 +110,16 @@ function buildSrbArgs({ device = 'gpu', address, worker, algo, engineAlgo = null
 }
 
 /** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
+/** The app's environment minus loader switches (DYLD_*, LD_*) another program could use to inject code into the engine. */
+const engineEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(DYLD_|LD_)/i.test(k)));
+
 function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token, onBattery = false }) {
   const pool = POOLS[coinFor(address)];
   const gpu = device === 'gpu';
   const route = pool[device];
   return {
     autosave: false,
+    watch: false, // XMRig must not reload a config file another program rewrote while it runs
     background: false,
     colors: false,
     'donate-level': 1, // XMRig's minimum in official builds; goes to the XMRig developers, disclosed in the app
@@ -126,13 +130,15 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
     cuda: gpu ? { enabled: true, loader: cudaLoader } : false,
     'pause-on-battery': !onBattery, // XMRig shows 0 H/s while paused; status() reports it so the UI can say why
     // Encrypted pool connection first, so nobody on the network can read or rewrite the payout login; plain port only as a fallback.
-    // shortcut: pools use self-signed certificates, so this stops eavesdropping but not a determined man-in-the-middle; pin tls-fingerprint if pools publish one. zpool has no TLS port.
+    // shortcut: pools use self-signed certificates, so TLS here stops passive eavesdropping only, not an active man-in-the-middle
+    // (who could still rewrite the payout login); pin tls-fingerprint if pools publish one. zpool has no TLS port.
     pools: [route.tlsUrl && { url: route.tlsUrl, tls: true }, { url: route.url, tls: false }].filter(Boolean)
       .map(p => ({ ...p, user: route.user(address, worker), pass: route.pass(worker), keepalive: true, algo: route.algo })),
   };
 }
 
-function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = null, workDir, onEvent = () => {} }) {
+/** verify(): throws if an engine file changed; run right before every launch, so a file swapped after the last check never runs. */
+function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = null, workDir, onEvent = () => {}, verify = () => {} }) {
   let child = null;
   let want = false;      // user asked for mining to run
   let opts = null;
@@ -154,7 +160,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     try {
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
       const out = process.platform === 'win32'
-        ? execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
+        ? execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe'), ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
         : execFileSync('/bin/ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' });
       if (/xmrig(\.exe)?\s*"?$|xmrig\.exe|SRBMiner-MULTI\.exe/im.test(out)) process.kill(pid);
     } catch { /* nothing to clean up */ }
@@ -225,16 +231,17 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     error = null;
     stats = null;
     launchedAt = Date.now();
+    try { verify(); } catch (err) { want = false; error = err.message; addLog(`[BEAM] Not started: ${err.message}`); onEvent('stopped'); return; }
     if (opts.srb) return launchSrb();
     // The CUDA plugin's own DLLs (nvrtc) sit next to it; Windows only finds them through PATH.
-    const env = cudaLoader ? { ...process.env, PATH: `${path.dirname(cudaLoader)};${process.env.PATH}` } : process.env;
+    const env = cudaLoader ? { ...engineEnv(), PATH: `${path.dirname(cudaLoader)};${process.env.PATH}` } : engineEnv();
     child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true, env });
     const route = routeFor(opts.coin, device, opts.algo, opts.port);
     attach(`XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.url}`);
   }
 
   function launchSrb() {
-    child = spawn(srbExePath, buildSrbArgs({ ...opts, device, logFile: srbLog() }), { cwd: path.dirname(srbExePath), windowsHide: true });
+    child = spawn(srbExePath, buildSrbArgs({ ...opts, device, logFile: srbLog() }), { cwd: path.dirname(srbExePath), windowsHide: true, env: engineEnv() });
     const route = routeFor(opts.coin, device, opts.algo, opts.port);
     attach(`SRBMiner-MULTI (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${opts.algo}) → ${route.name} ${route.url}`);
   }
@@ -297,6 +304,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     restarts = [];
     startedAt = null;
     launch();
+    if (!want) return; // the pre-launch file check failed: launch() already reported why
     pollTimer ??= setInterval(poll, 5000);
     onEvent('started');
   }

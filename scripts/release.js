@@ -10,7 +10,8 @@ const { verifySignature } = require('../src/main/updater');
 
 const dist = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '..', 'dist'); // ship-mac passes dist-mac
 const files = fs.readdirSync(dist).filter(f => /\.(exe|json|zip|dmg|sh)$/.test(f) && !f.endsWith('__uninstaller.exe'));
-const sums = `${files.map(f => `${crypto.createHash('sha256').update(fs.readFileSync(path.join(dist, f))).digest('hex')}  ${f}`).join('\n')}\n`;
+// The signed version line ties these checksums to one release: an old signed list can't be replayed under a newer tag.
+const sums = `# version ${require('../package.json').version}\n${files.map(f => `${crypto.createHash('sha256').update(fs.readFileSync(path.join(dist, f))).digest('hex')}  ${f}`).join('\n')}\n`;
 fs.writeFileSync(path.join(dist, 'SHA256SUMS.txt'), sums);
 console.log(sums);
 

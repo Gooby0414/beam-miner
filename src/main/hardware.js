@@ -9,6 +9,7 @@
 
 const si = require('systeminformation');
 const { execFile } = require('node:child_process');
+const path = require('node:path');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 
@@ -33,7 +34,10 @@ function parseNvidiaSmi(csv) {
 
 async function queryNvidia() {
   try {
-    const { stdout } = await run('nvidia-smi',
+    // Full path: a bare name can run a nvidia-smi.exe planted in the current folder. The driver installs it in System32.
+    const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'nvidia-smi.exe');
+    if (process.platform !== 'win32' || !require('node:fs').existsSync(sys)) return null; // no NVIDIA driver (and never on a Mac)
+    const { stdout } = await run(sys,
       [`--query-gpu=${NVSMI_FIELDS.join(',')}`, '--format=csv,noheader,nounits'],
       { timeout: 5000, windowsHide: true });
     return parseNvidiaSmi(stdout);
