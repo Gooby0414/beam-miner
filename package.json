@@ -1,7 +1,7 @@
 {
   "name": "beam-miner",
   "productName": "BEAM Miner",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows and macOS. No developer fees, no telemetry.",
   "main": "src/main/main.js",
   "author": "BEAM",
@@ -73,7 +73,9 @@
       ],
       "category": "public.app-category.utilities",
       "identity": "-",
-      "hardenedRuntime": false,
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "gatekeeperAssess": false,
       "artifactName": "BEAM-Miner-${version}-mac-${arch}.${ext}",
       "minimumSystemVersion": "12.0"
@@ -85,7 +87,9 @@
     "electronFuses": {
       "runAsNode": false,
       "enableNodeOptionsEnvironmentVariable": false,
-      "enableNodeCliInspectArguments": false
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
     }
   },
   "allowScripts": {

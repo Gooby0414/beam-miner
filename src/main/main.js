@@ -24,6 +24,8 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const VERSION = require('../../package.json').version;
 
+// Smoke test (CI, and local checks of a packaged build): its own data folder, so it never touches or collides with a real install.
+if (process.env.BEAM_SMOKE_OUT) app.setPath('userData', path.join(app.getPath('temp'), `beam-smoke-${process.pid}`));
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const dataDir = app.getPath('userData');
@@ -102,7 +104,7 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (!process.env.BEAM_SMOKE_OUT) win.show(); }); // smoke tests stay invisible
   // Closing the window while mining keeps mining in the tray (visible icon, Stop in its menu) instead of silently stopping.
   win.on('close', e => {
     if (quitting || !isMining()) return;
@@ -123,18 +125,25 @@ async function confirmNative(message, detail, ok) {
 }
 /** Where mining pays changes only here, after the user confirms the full address in a Windows dialog. */
 async function confirmPayout(address, why) {
+  // settings.json is a plain file other programs can edit, so the last confirmed address is also kept encrypted
+  // (Windows DPAPI / macOS Keychain). A file edit alone can't change where mining pays without this dialog.
+  // shortcut: if the encrypted copy is missing or unreadable, the account address (or, with no account, the file) is trusted, so a
+  // broken Keychain never stops mining; malware that can do all of that can also just patch the app.
   const old = settings.mining.address;
-  if (!old || old === address) return;
-  const okd = await confirmNative('Change where your mining pays?', `${why}
+  const trusted = secrets.get('payout') ?? account?.status().address ?? old;
+  if (old && address !== trusted) {
+    const okd = await confirmNative('Change where your mining pays?', `${why}
 
 New address:
 ${address}
 
 Current address:
-${old}
+${trusted ?? old}
 
 Only continue if the new address is yours.`, 'Pay to the new address');
-  if (!okd) throw new Error('Kept your current payout address.');
+    if (!okd) throw new Error('Kept your current payout address.');
+  }
+  if (secrets.get('payout') !== address) try { secrets.set('payout', address); } catch (err) { diag(`payout copy not saved: ${err.message}`); }
 }
 // Settings the page may never set directly: the payout address and mining state change only through Start and sign-in.
 const MAIN_ONLY = new Set(['mining.address', 'mining.running', 'mining.consented']);
@@ -155,7 +164,8 @@ handle('hw:redetect', () => getHardware(true));
 handle('hw:telemetry', async () => hardware.telemetry((await getHardware()).hw.cpu.tempAvailable));
 handle('config:get', () => settings);
 // Same on every PC signed in to the account (newest change wins). Threads, CPU/GPU and the PC's name stay per PC: they depend on its hardware.
-const SHARED = ['privacy.aiShareMiningData', 'limits.cpuMaxTempC', 'limits.gpuMaxTempC', 'autoswitch.exclude', 'notifications.enabled', 'updates.autoCheck', 'startup.launchOnLogin'];
+// Not shared on purpose: updates.autoCheck (another PC must never be able to switch off this PC's security updates).
+const SHARED = ['privacy.aiShareMiningData', 'limits.cpuMaxTempC', 'limits.gpuMaxTempC', 'autoswitch.exclude', 'notifications.enabled', 'startup.launchOnLogin'];
 const sharedChanged = keys => { if (keys.some(k => SHARED.includes(k))) account?.touchShared(); };
 function getShared() {
   return { settings: Object.fromEntries(SHARED.map(k => [k, k.split('.').reduce((o, x) => o?.[x], settings)])), gemini: secrets.get('gemini') };

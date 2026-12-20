@@ -201,7 +201,9 @@ test('miner: payout address picks the pool; config is plain and local-only', () 
   assert.equal(c.pools[0].algo, 'rx/0');
   assert.equal(c.http.host, '127.0.0.1');
   assert.equal(c.cpu.rx.length, 4);
-  assert.equal(buildConfig({ address: xmr, worker: 'pc', threads: 1, port: 1, token: 't' }).pools[0].url, 'gulf.moneroocean.stream:10128');
+  assert.deepEqual(c.pools.map(p => [p.url, p.tls]), [['rx.unmineable.com:4444', true], ['rx.unmineable.com:3333', false]]); // encrypted first, plain fallback
+  assert.equal(c.pools[1].user, c.pools[0].user);
+  assert.deepEqual(buildConfig({ address: xmr, worker: 'pc', threads: 1, port: 1, token: 't' }).pools.map(p => p.url), ['gulf.moneroocean.stream:20128', 'gulf.moneroocean.stream:10128']);
 });
 
 test('miner: GPU config mines KawPow through the CUDA plugin, CPU off; BTC GPU goes to zpool', () => {
@@ -431,7 +433,7 @@ test('account: hostile peers who know the password are cleaned up or refused (au
   const addr = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', pw = 'Green-Tractor-49-Lamp';
   const mk = () => createAccount({ dataDir, secrets, getRecord: () => ({ id: '11111111-1111-4111-8111-111111111111', name: 'Me' }), readOwnHistory: () => [], bindHost: '127.0.0.1', udpPort: 0 });
   const a = mk();
-  assert.throws(() => a.join(addr, 'sunshine1'), /12 characters/);
+  assert.throws(() => a.join(addr, 'sunshine1'), /14 characters/);
   const st = a.join(addr, pw);
   assert.equal(st.lan, true, 'linking is on by default');
   await new Promise(r => setTimeout(r, 100));
@@ -537,6 +539,20 @@ test('account: shared settings and Gemini key follow the newest change, never st
   assert.ok(!('gemini' in applied.at(-1)), 'key untouched by a settings-only change');
   const onDisk = fs.readdirSync(dataDir, { recursive: true }).filter(f => fs.statSync(path.join(dataDir, f)).isFile()).map(f => fs.readFileSync(path.join(dataDir, f), 'utf8')).join('\n');
   assert.ok(!onDisk.includes('SECRET'));
+  // a peer clock 9 minutes ahead must not lock out a later change made on this PC
+  const ahead = Date.now() + 9 * 60e3;
+  assert.equal(await send({ from, t: Date.now(), sharedAt: ahead, keyAt: 0, shared: { settings: {} } }), 200);
+  a.touchShared();
+  assert.ok(a.sharedAt > ahead, 'local change beats a future-dated one');
+  // idle connections: one address gets at most 4, so it can't fill the server
+  const net = require('node:net');
+  const idle = await Promise.all([1, 2, 3, 4].map(() => new Promise(r => { const c = net.connect(a.port, '127.0.0.1', () => r(c)); })));
+  await new Promise(r => setTimeout(r, 50));
+  const fifthClosed = await new Promise(r => { const c = net.connect(a.port, '127.0.0.1'); c.on('close', () => r(true)); c.on('error', () => {}); setTimeout(() => { c.destroy(); r(false); }, 1000); });
+  assert.ok(fifthClosed, '5th idle connection from one address is refused');
+  idle.forEach(c => c.destroy());
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(await send({ from, t: Date.now(), sharedAt: 0, keyAt: 0 }), 200, 'works again once they close');
   a.stop();
 });
 
@@ -545,4 +561,17 @@ test('miner: battery pause follows the setting', () => {
   const base = { address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', worker: 'w', threads: 2, port: 1, token: 't' };
   assert.equal(buildConfig(base)['pause-on-battery'], true);
   assert.equal(buildConfig({ ...base, onBattery: true })['pause-on-battery'], false);
+});
+
+test('engines: a swapped engine is caught even if its pin file is rewritten', async () => {
+  const { createEngines } = require('../src/main/engines');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-eng-'));
+  const engine = { id: 'x', name: 'X', version: '1', exe: 'x.exe', exeSha256: crypto.createHash('sha256').update('official').digest('hex') };
+  const dir = path.join(base, 'engines', 'x', '1');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'x.exe'), 'malware');
+  fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ exeSha256: crypto.createHash('sha256').update('malware').digest('hex') }));
+  assert.equal((await createEngines(base, engine).status()).state, 'tampered');
+  fs.writeFileSync(path.join(dir, 'x.exe'), 'official');
+  assert.equal((await createEngines(base, engine).status()).state, 'ready');
 });

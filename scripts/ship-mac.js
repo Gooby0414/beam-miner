@@ -30,6 +30,10 @@ const version = require('../package.json').version;
       .find(r => r.headSha === head && Date.parse(r.createdAt) >= started - 60000);
   }
   if (!run) throw new Error('Could not find the macOS workflow run.');
+  // Only sign a build of this exact commit, made by mac.yml from main (also when a run id is passed in).
+  const info = JSON.parse(gh('run', 'view', String(run.databaseId), '--json', 'headSha,headBranch,workflowName,event'));
+  if (info.headSha !== head || info.headBranch !== 'main' || info.workflowName !== 'macOS build' || info.event !== 'workflow_dispatch')
+    throw new Error(`Run ${run.databaseId} is not a macOS build of this commit on main (${info.workflowName}, ${info.headBranch}, ${info.headSha.slice(0, 7)}).`);
   console.log(`macOS build: run ${run.databaseId}, waiting (about 15 minutes)…`);
   try { execFileSync('gh', ['run', 'watch', String(run.databaseId), '--exit-status', '--interval', '30'], { cwd: root, stdio: 'inherit' }); }
   catch { throw new Error(`The macOS build failed. Logs: gh run view ${run.databaseId} --log-failed`); }
@@ -40,9 +44,11 @@ const version = require('../package.json').version;
   const sub = path.join(out, 'dist'); // the artifact keeps the zips/dmgs under dist/
   if (fs.existsSync(sub)) { for (const f of fs.readdirSync(sub)) fs.renameSync(path.join(sub, f), path.join(out, f)); fs.rmdirSync(sub); }
   for (const f of fs.readdirSync(out)) if (/^smoke-|^engine-test/.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000)}`);
-  for (const a of ['arm64', 'x64']) {
-    if (!fs.existsSync(path.join(out, `BEAM-Miner-${version}-mac-${a}.zip`))) throw new Error(`Missing BEAM-Miner-${version}-mac-${a}.zip from the build.`);
-  }
+  // Sign only the files we expect: anything else in the artifact is deleted, never signed or uploaded.
+  const expected = ['arm64', 'x64'].flatMap(a => [`BEAM-Miner-${version}-mac-${a}.zip`, `BEAM-Miner-mac-${a}.dmg`]);
+  for (const f of expected) if (!fs.existsSync(path.join(out, f))) throw new Error(`Missing ${f} from the build.`);
+  for (const f of fs.readdirSync(out)) if (!expected.includes(f) && !/^(smoke-|engine-test)/.test(f)) { console.log(`ignoring unexpected file ${f}`); fs.rmSync(path.join(out, f), { recursive: true, force: true }); }
+  sh(process.execPath, [path.join('scripts', 'verify-mac-build.js'), out], { stdio: 'inherit' }); // throws if the app code differs from this checkout
   fs.writeFileSync(path.join(out, 'install.sh'), fs.readFileSync(path.join(root, 'scripts', 'install-mac.sh'), 'utf8').replace(/\r\n/g, '\n')); // bash on macOS chokes on Windows line endings
   for (const f of fs.readdirSync(out)) if (/^(smoke-|engine-test)/.test(f)) fs.renameSync(path.join(out, f), path.join(root, 'runtime', `mac-${f}`));
   sh(process.execPath, [path.join('scripts', 'release.js'), out], { stdio: 'inherit' });

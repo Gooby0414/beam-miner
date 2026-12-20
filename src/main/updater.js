@@ -155,6 +155,7 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       const dir = path.join(app.getPath('userData'), 'updates'); // not the shared temp folder
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, exe);
+      if (fs.existsSync(`${file}.failed`)) { set({ status: 'available', latest, message: `Version ${latest} could not be installed automatically. Run the install command again to update.` }); return state; }
       if (await rel.fetch(file) !== expected) {
         fs.rmSync(file, { force: true });
         throw new Error('The update file does not match the signed checksum. It was deleted.');
@@ -179,9 +180,11 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       // Paths go in as arguments ($1..$4), never pasted into the script text.
       const script = [
         'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
-        't="$(mktemp -d)" && /usr/bin/ditto -x -k "$2" "$t" && [ -d "$t/BEAM Miner.app" ] || exit 1',
-        'rm -rf "$3.old" && mv "$3" "$3.old" && mv "$t/BEAM Miner.app" "$3" && rm -rf "$3.old" "$t" "$2"',
-        '/usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null',
+        // Any failure puts the old app back (never leaves the user with no app) and leaves "<zip>.failed", so it isn't retried in a loop.
+        'ok=0; t="$(mktemp -d)"',
+        '/usr/bin/ditto -x -k "$2" "$t" && [ -d "$t/BEAM Miner.app" ] && rm -rf "$3.old" && mv "$3" "$3.old" && { mv "$t/BEAM Miner.app" "$3" && ok=1 || mv "$3.old" "$3"; }',
+        'if [ $ok = 1 ]; then rm -rf "$3.old" "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; else touch "$2.failed"; fi',
+        'rm -rf "$t"',
         '[ "$4" = 1 ] && /usr/bin/open "$3"',
         'exit 0',
       ].join('\n');

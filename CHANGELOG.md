@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.4 (Windows and macOS): security hardening
+From a 14-agent security review. None of these could be reached by a stranger over the internet.
+- The app refuses to start if its own code files were changed (Electron asar integrity), and Macs now use the hardened runtime, so other programs can't inject code into it.
+- Mining engines are checked against hashes built into the app, not a file stored next to them.
+- The payout address is also kept encrypted; editing settings.json alone can no longer change where mining pays without the confirmation dialog.
+- Mining traffic to unMineable and MoneroOcean is encrypted (TLS), with the old port as a fallback.
+- PC linking: no longer broadcasts anything derived from your address; after linking, a PC only announces itself on networks where it has met your other PCs; one device can't tie up the sync port; a PC whose clock runs ahead can't block your changes. New passwords need 14+ characters.
+- Automatic updates are no longer a shared setting: another PC can't switch off this PC's updates.
+- Mac updates put the old app back if an update can't be installed, instead of retrying in a loop.
+- Releases: Mac builds are only signed after their code is checked against the source, and build actions are pinned to exact versions.
+
 ## 0.6.3 (Windows and macOS): first full release
 - macOS is a full release: Mac builds are now in the main GitHub release next to Windows, with permanent download links (install.sh, Apple Silicon and Intel .dmg). Macs update from the main release.
 - Linking your PCs is out of beta.

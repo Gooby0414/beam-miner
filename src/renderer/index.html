@@ -157,7 +157,7 @@
             <label class="toggle"><input type="checkbox" data-setting="startup.launchOnLogin"><span data-mac="Open BEAM Miner when I log in to my Mac">Open BEAM Miner when I sign in to Windows</span></label>
             <p class="muted small">Opening the app never starts mining by itself.</p>
             <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (hashrates, auto-switch tables, earnings, hardware; never your address or key)</span></label>
-            <p class="muted small">Settings on this page (except CPU threads and this PC's name) are the same on every PC in your account. A change reaches your other PCs the next time they're on the same home network as this one.</p>
+            <p class="muted small">Settings on this page (except CPU threads, this PC's name and automatic updates) are the same on every PC in your account. A change reaches your other PCs the next time they're on the same home network as this one.</p>
             <label class="toggle"><input type="checkbox" data-setting="notifications.enabled"><span>Notifications</span></label>
             <label class="toggle disabled"><input type="checkbox" disabled><span>Telemetry: not available, BEAM Miner has none</span></label>
           </div>
@@ -279,7 +279,7 @@
           <p class="muted">Your account is the BTC receiving address you get paid to, plus a password you choose. You only do this once: BEAM Miner remembers this PC, so you won't be asked again unless you sign out. There's no sign-up form and no BEAM server.</p>
           <form id="acct-form" class="form" autocomplete="off">
             <label>BTC receiving address <input type="text" name="address" spellcheck="false" required></label>
-            <label>Password (12+ characters) <input type="password" name="password" minlength="12" required autocomplete="new-password"><span class="hint">A few random words plus a number works well. Don't reuse your Robinhood or email password.</span></label>
+            <label>Password (14+ characters) <input type="password" name="password" minlength="14" required autocomplete="new-password"><span class="hint">A few random words plus a number works well. Don't reuse your Robinhood or email password.</span></label>
             <label>Password again <input type="password" name="confirm" minlength="12" required autocomplete="new-password"></label>
             <div class="form-actions"><button class="btn primary" type="submit">Sign in on this PC</button><span class="small" id="acct-msg" role="status"></span></div>
           </form>

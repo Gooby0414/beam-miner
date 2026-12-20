@@ -60,15 +60,15 @@ const POOLS = {
     // Monero standard (4...) or subaddress (8...), 95 base58 characters.
     // shortcut: format check only, no Keccak checksum; the pool rejects a bad address at login and we show that error.
     address: /^[48][1-9A-HJ-NP-Za-km-z]{94}$/,
-    cpu: { ...XMR_ROUTE, url: 'gulf.moneroocean.stream:10128', algo: 'rx/0', label: 'RandomX' },
-    gpu: { ...XMR_ROUTE, url: 'gulf.moneroocean.stream:10128', algo: 'kawpow', label: 'KawPow' },
+    cpu: { ...XMR_ROUTE, url: 'gulf.moneroocean.stream:10128', tlsUrl: 'gulf.moneroocean.stream:20128', algo: 'rx/0', label: 'RandomX' },
+    gpu: { ...XMR_ROUTE, url: 'gulf.moneroocean.stream:10128', tlsUrl: 'gulf.moneroocean.stream:20128', algo: 'kawpow', label: 'KawPow' },
   },
   BTC: {
     coin: 'BTC',
     address: { test: validBtc }, // full checksum check, not just the shape
     // CPU: RandomX earns about 2.4x what GhostRider does on this class of CPU (measured 2026-12-17), so BTC goes via unMineable.
     cpu: {
-      name: 'unMineable', url: 'rx.unmineable.com:3333', algo: 'rx/0', label: 'RandomX',
+      name: 'unMineable', url: 'rx.unmineable.com:3333', tlsUrl: 'rx.unmineable.com:4444', algo: 'rx/0', label: 'RandomX',
       user: (address, worker) => `BTC:${address}.${worker}`, pass: () => 'x',
       fee: '1% pool fee; mined XMR is converted to BTC',
       payout: 'Paid in BTC to this address once the balance passes 0.00075 BTC. No account needed.',
@@ -125,7 +125,10 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
     opencl: false,
     cuda: gpu ? { enabled: true, loader: cudaLoader } : false,
     'pause-on-battery': !onBattery, // XMRig shows 0 H/s while paused; status() reports it so the UI can say why
-    pools: [{ url: route.url, user: route.user(address, worker), pass: route.pass(worker), keepalive: true, tls: false, algo: route.algo }],
+    // Encrypted pool connection first, so nobody on the network can read or rewrite the payout login; plain port only as a fallback.
+    // shortcut: pools use self-signed certificates, so this stops eavesdropping but not a determined man-in-the-middle; pin tls-fingerprint if pools publish one. zpool has no TLS port.
+    pools: [route.tlsUrl && { url: route.tlsUrl, tls: true }, { url: route.url, tls: false }].filter(Boolean)
+      .map(p => ({ ...p, user: route.user(address, worker), pass: route.pass(worker), keepalive: true, algo: route.algo })),
   };
 }
 

@@ -18,6 +18,7 @@ const dgram = require('node:dgram');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const { createHistory } = require('./history');
 
 const UDP_PORT = 47821;
@@ -42,13 +43,13 @@ const subkey = (root, label) => Buffer.from(crypto.hkdfSync('sha256', root, Buff
 const bucket = t => Math.floor(t / BUCKET_MS);
 // Both tags change every 10 minutes, so a PC can't be followed from network to network by a fixed tag.
 const accountTag = (mac, b) => crypto.createHmac('sha256', mac).update(`announce:${b}`).digest().subarray(0, 8);
-/** Lets a PC notice "same address, different password" without putting a fixed address fingerprint on the network. */
+/** Older PCs (0.6.3 and earlier) still send this; it is only read, so they can be warned about "same address, different password". */
 const addressTag = (address, b) => crypto.createHash('sha256').update(`beam-miner-address:${address}:${b}`).digest().subarray(0, 8);
 
 /** Why a password is too weak, or null. Long passwords matter most: see the honest limit above. */
 function passwordProblem(password, address = '') {
   const p = String(password || '');
-  if (p.length < 12) return 'Use at least 12 characters (a few random words works well).';
+  if (p.length < 14) return 'Use at least 14 characters (a few random words works well).';
   const types = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter(r => r.test(p)).length;
   if (types < 2 && p.length < 20) return 'Mix in numbers, capitals or symbols, or use 20+ characters.';
   if (new Set(p).size < 6) return 'Too many repeated characters.';
@@ -134,7 +135,7 @@ function createAccount(opts) {
         name: text(p.name, 64), record: cleanRecord(p.record, id) };
     }
     return { address: s.address, joinedAt: text(s.joinedAt, 40), sharedAt: num(s.sharedAt, Date.now() + MAX_SKEW_MS) ?? 0, keyAt: num(s.keyAt, Date.now() + MAX_SKEW_MS) ?? 0, kdf: s.kdf === KDF ? KDF : 1, lan: s.kdf === KDF ? s.lan !== false : true, // linking is on by default; only a choice made since v0.5.2 turns it off
-      blocked: Array.isArray(s.blocked) ? s.blocked.filter(isId) : [], peers };
+      blocked: Array.isArray(s.blocked) ? s.blocked.filter(isId) : [], homeNets: Array.isArray(s.homeNets) ? s.homeNets.filter(n => /^\d+\.\d+\.\d+$/.test(n)).slice(-8) : [], peers };
   }
   let state = loadState();
   let encKey = null, macKey = null, udp = null, server = null, port = null, timer = null;
@@ -170,11 +171,23 @@ function createAccount(opts) {
     return true;
   }
   const timely = t => typeof t === 'number' && Number.isFinite(t) && Math.abs(Date.now() - t) <= MAX_SKEW_MS;
+  // Once a PC has synced, it only announces and answers on networks where it met your PCs before (by /24), so a MacBook
+  // at a cafe or hotel stays quiet. shortcut: a hotel that happens to use the same 192.168.x.0/24 as home counts as home.
+  const net24 = ip => String(ip).replace(/^::ffff:/i, '').split('.').slice(0, 3).join('.');
+  const atHome = () => {
+    if (!state?.homeNets?.length) return true; // not linked anywhere yet: has to look for the first PC
+    return Object.values(os.networkInterfaces()).flat().some(i => i && (i.family === 'IPv4' || i.family === 4) && state.homeNets.includes(net24(i.address)));
+  };
+  function addHome(ip) {
+    const n = net24(ip);
+    if (!/^\d+\.\d+\.\d+$/.test(n) || state.homeNets.includes(n)) return;
+    state.homeNets = [...state.homeNets, n].slice(-8); save();
+  }
   const knownOrRoom = id => Boolean(state.peers[id]) || Object.keys(state.peers).length < MAX_PEERS;
 
   // ---- Receiving ----
   function onAnnounce(msg, rinfo) {
-    if (msg.length < 21 || msg.length > 2048 || !msg.subarray(0, 5).equals(MAGIC) || !localOk(rinfo.address)) return;
+    if (msg.length < 21 || msg.length > 2048 || !msg.subarray(0, 5).equals(MAGIC) || !localOk(rinfo.address) || !atHome()) return;
     const b = bucket(Date.now()), buckets = [b - 1, b, b + 1];
     const t = msg.subarray(5, 13);
     if (!buckets.some(x => accountTag(macKey, x).equals(t))) {
@@ -188,6 +201,7 @@ function createAccount(opts) {
     const p = state.peers[a.dev] ??= { joinedAt: new Date().toISOString(), ack: 0, last: 0 };
     const isNew = !p.seen;
     Object.assign(p, { ip: rinfo.address, port: a.port, seen: Date.now(), name: text(a.name, 64) });
+    addHome(rinfo.address);
     if (isNew) { diag(`account: found your PC "${p.name || 'Unnamed PC'}" on the home network`); save(); push(a.dev).catch(() => {}); }
   }
 
@@ -229,10 +243,11 @@ function createAccount(opts) {
 
   // ---- Sending ----
   function announce() {
-    if (!udp || !port) return;
+    if (!udp || !port || !atHome()) return;
     const now = Date.now();
     const body = seal(encKey, { dev: me(), name: getRecord().name, port, t: now });
-    const pkt = Buffer.concat([MAGIC, accountTag(macKey, bucket(now)), addressTag(state.address, bucket(now)), body]);
+    // Random filler where 0.6.3 and older put an address tag: anyone who knew the public address could spot this PC on any network.
+    const pkt = Buffer.concat([MAGIC, accountTag(macKey, bucket(now)), crypto.randomBytes(8), body]);
     for (const to of opts.announceTo ?? [{ host: '255.255.255.255', port: UDP_PORT }]) udp.send(pkt, to.port, to.host, () => {});
   }
 
@@ -269,7 +284,7 @@ function createAccount(opts) {
   function start() {
     if (!loadKey() || server || !linkable()) return;
     server = http.createServer((req, res) => {
-      if (!localOk(req.socket.remoteAddress)) { req.socket.destroy(); return; }
+      if (!localOk(req.socket.remoteAddress) || !atHome()) { req.socket.destroy(); return; }
       if (req.method !== 'POST' || req.url !== '/v1/sync') { res.writeHead(403).end(); return; }
       if (Number(req.headers['content-length'] || 0) > MAX_BODY) { res.writeHead(413).end(); req.destroy(); return; }
       const chunks = []; let size = 0;
@@ -282,8 +297,16 @@ function createAccount(opts) {
         res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(seal(encKey, r));
       });
     });
-    // Few connections, short timeouts: a stranger on the network can't tie it up or make it buffer much.
-    server.maxConnections = 8;
+    // Short timeouts and at most 4 connections per address: one device on the network can't hold every slot open.
+    server.maxConnections = 64;
+    const perIp = new Map();
+    server.on('connection', sock => {
+      const ip = sock.remoteAddress, n = perIp.get(ip) || 0;
+      if (!localOk(ip) || n >= 4) { sock.destroy(); return; }
+      perIp.set(ip, n + 1);
+      sock.once('close', () => { const m = (perIp.get(ip) || 1) - 1; if (m) perIp.set(ip, m); else perIp.delete(ip); });
+      sock.setTimeout(10000, () => sock.destroy());
+    });
     server.headersTimeout = 10000; server.requestTimeout = 20000; server.keepAliveTimeout = 2000;
     server.on('error', err => diag(`account: sync server error: ${err.message}`));
     server.listen(0, opts.bindHost ?? '0.0.0.0', () => { port = server.address().port; announce(); });
@@ -305,7 +328,7 @@ function createAccount(opts) {
     const k = deriveKey(address, password);
     stop();
     if (state?.address !== address) {
-      state = { address, joinedAt: new Date().toISOString(), sharedAt: 0, keyAt: 0, kdf: KDF, lan: true, blocked: [], peers: Object.create(null) }; // a different account: forget its PCs
+      state = { address, joinedAt: new Date().toISOString(), sharedAt: 0, keyAt: 0, kdf: KDF, lan: true, blocked: [], homeNets: [], peers: Object.create(null) }; // a different account: forget its PCs
       fs.rmSync(peerDir, { recursive: true, force: true }); histories.clear();
     } else {
       state.kdf = KDF; // same address: keep the PCs you already had; they reconnect once they use the same password
@@ -336,7 +359,8 @@ function createAccount(opts) {
   /** A shared setting or the Gemini key changed on this PC: it becomes the newest, and goes to the other PCs now. */
   function touchShared(what = 'settings') {
     if (!state) return;
-    state[what === 'key' ? 'keyAt' : 'sharedAt'] = Date.now(); save();
+    const k = what === 'key' ? 'keyAt' : 'sharedAt';
+    state[k] = Math.max(Date.now(), (state[k] || 0) + 1); save(); // beats a peer's clock that runs ahead (up to the 10 min allowed)
     pushAll();
   }
   function setLan(on) {

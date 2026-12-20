@@ -368,7 +368,7 @@ async function renderAccount() {
   if (!a.joined) { if (a.address && !$('#acct-form').address.value) $('#acct-form').address.value = a.address; return; }
   $('#acct-who').textContent = `Signed in as ${a.address.slice(0, 8)}…${a.address.slice(-6)}. This PC is "${a.me.name}", mining as worker "${a.me.worker}" (change the name in Settings).`;
   const warn = [];
-  if (a.needsRejoin) warn.push('Security upgrade: to link your PCs, sign out and sign in again with a 12+ character password. Mining on this PC is not affected.');
+  if (a.needsRejoin) warn.push('Security upgrade: to link your PCs, sign out and sign in again with a 14+ character password. Mining on this PC is not affected.');
   if (a.strangers) warn.push(`A PC on your network uses this address with a different password, so it can't sync. Sign in there again with the same password.`);
   const names = [a.me.worker, ...a.peers.map(p => p.record?.worker).filter(Boolean)].map(w => w.toLowerCase());
   if (new Set(names).size < names.length) warn.push('Two of your PCs use the same worker name, so the pools count them as one. Give each PC its own name in Settings.');
@@ -383,7 +383,7 @@ async function renderAccount() {
   for (const p of a.peers) {
     const n = p.online ? p.record?.now : null;
     const rm = el('button', { class: 'btn', text: 'Remove' });
-    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here and it's ignored from now on. It can be let back in under Removed PCs.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
+    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here and it's ignored from now on. It can be let back in under Removed PCs.\n\nIf someone else knows your account password, also sign in again with a new password on each of your PCs: removing only stops this PC ID.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
     rows.push(el('tr', {}, el('td', {}, el('span', { class: `dot${p.online ? ' on' : ''}` }), p.name), el('td', { text: 'Home network (encrypted)' }),
       el('td', { text: n ? dev(n.cpu) : 'offline' }), el('td', { text: n ? dev(n.gpu) : 'offline' }), el('td', { text: n ? pays(n.cpu, n.gpu) : '—' }),
       el('td', { text: p.online ? 'now' : ago(p.seen) }), el('td', {}, rm)));

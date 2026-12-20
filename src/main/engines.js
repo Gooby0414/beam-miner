@@ -16,10 +16,10 @@ const net = require('./net');
 
 // From https://github.com/xmrig/xmrig/releases/download/v6.27.0/SHA256SUMS
 const XMRIG_BUILDS = {
-  'win32-x64': { file: 'xmrig-6.27.0-windows-x64.zip', sha256: '9511d0a00da3e7474e81bd7fb12ad58a8c95853cbd51fdc198fd2a05b6b74f34', exe: 'xmrig.exe' },
+  'win32-x64': { file: 'xmrig-6.27.0-windows-x64.zip', sha256: '9511d0a00da3e7474e81bd7fb12ad58a8c95853cbd51fdc198fd2a05b6b74f34', exe: 'xmrig.exe', exeSha256: 'b4cb89df0aaa03aea57a4d91359c6a2ce6034b9ecc0c8d36f381e79d9b2b435c' },
   // macOS: Apple Silicon runs RandomX well (hardware AES, big caches); Intel Macs use the x64 build.
-  'darwin-arm64': { file: 'xmrig-6.27.0-macos-arm64.tar.gz', sha256: '6afd4500344fbf1c69040223ebd084a2c35f72e4a9ce62a640bb8a56d07b8425', exe: 'xmrig' },
-  'darwin-x64': { file: 'xmrig-6.27.0-macos-x64.tar.gz', sha256: 'fc1bc58d9dbf45132e074c4be5d6ed6ddc4e2db640fa3641778961b3c660cfe7', exe: 'xmrig' },
+  'darwin-arm64': { file: 'xmrig-6.27.0-macos-arm64.tar.gz', sha256: '6afd4500344fbf1c69040223ebd084a2c35f72e4a9ce62a640bb8a56d07b8425', exe: 'xmrig', exeSha256: '241975a4f46bc6d4b7cf66c646142fcf5774eab0bb1a90f541cccc09d0bbc0ba' },
+  'darwin-x64': { file: 'xmrig-6.27.0-macos-x64.tar.gz', sha256: 'fc1bc58d9dbf45132e074c4be5d6ed6ddc4e2db640fa3641778961b3c660cfe7', exe: 'xmrig', exeSha256: 'e6b11ba9880b65746e308a3d5e55e22a6b05859be04de5794c4539ea62e54ee2' },
 };
 function xmrigFor(platform = process.platform, arch = process.arch) {
   const b = XMRIG_BUILDS[`${platform}-${arch}`] ?? XMRIG_BUILDS['win32-x64'];
@@ -27,7 +27,7 @@ function xmrigFor(platform = process.platform, arch = process.arch) {
     id: 'xmrig', name: 'XMRig', version: '6.27.0', license: 'GPL-3.0',
     fee: '1% minimum donation to the XMRig developers, built into their official binaries',
     url: `https://github.com/xmrig/xmrig/releases/download/v6.27.0/${b.file}`,
-    sha256: b.sha256,
+    sha256: b.sha256, exeSha256: b.exeSha256,
     exe: path.join('xmrig-6.27.0', b.exe),
   };
 }
@@ -47,6 +47,7 @@ const SRBMINER = {
   // GitHub's asset digest for that file, and matched by a download on 2026-12-17
   sha256: 'b42bc2312d3d1070097e8690087026bebb434feb0258e02abc08938bef5e2aab',
   exe: 'SRBMiner-Multi-3-9-8\\SRBMiner-MULTI.exe',
+  exeSha256: '6983ab80549bf9ebdd807a91201fa1edfe2acfefc2119e1df5af9b4a0470bb30',
 };
 
 const XMRIG_CUDA = {
@@ -59,6 +60,7 @@ const XMRIG_CUDA = {
   // From https://github.com/xmrig/xmrig-cuda/releases/download/v6.22.1/SHA256SUMS
   sha256: 'bc7a2fcee616b310c91d07f285a6a9f2d80257b365a339fe2f80bbf3da5567bd',
   exe: path.join('xmrig-cuda-6.22.1', 'xmrig-cuda.dll'),
+  exeSha256: 'af747282bf8a68dbd5d4b5db4fafbba61d0a418e27d62090844f36d039bef1f0',
 };
 
 const sha256File = file => new Promise((resolve, reject) => {
@@ -78,8 +80,9 @@ function createEngines(baseDir, engine = XMRIG) {
     const base = { name: engine.name, version: engine.version, license: engine.license, fee: engine.fee, dir };
     if (!fs.existsSync(pinFile)) return blocked ? { ...base, state: 'blocked', message: BLOCKED } : { ...base, state: 'not-installed' };
     if (!fs.existsSync(exePath)) return { ...base, state: 'removed', message: `${path.basename(exePath)} is gone. Antivirus most likely quarantined it.` };
-    const { exeSha256 } = JSON.parse(fs.readFileSync(pinFile, 'utf8'));
-    if (await sha256File(exePath) !== exeSha256) return { ...base, state: 'tampered', message: `${path.basename(exePath)} changed since it was verified. Reinstall it.` };
+    // The expected hash is built into the app (taken from the official archive), not read from a file another program could rewrite.
+    // shortcut: only the main exe is hashed, not the DLLs beside it; hash every extracted file if engines ever get swapped that way.
+    if (await sha256File(exePath) !== engine.exeSha256) return { ...base, state: 'tampered', message: `${path.basename(exePath)} changed since it was verified. Reinstall it.` };
     return { ...base, state: 'ready', exePath };
   }
 
@@ -119,7 +122,8 @@ function createEngines(baseDir, engine = XMRIG) {
   function requestDefenderExclusion() {
     if (process.platform !== 'win32') return null;
     const folder = path.join(baseDir, 'engines'); // all engines and their future versions
-    const inner = `Add-MpPreference -ExclusionPath '${folder.replace(/'/g, "''")}'`;
+    // PowerShell ends a '...' string at ASCII ' and at the curly quotes U+2018-U+201B, so all of them are doubled.
+    const inner = `Add-MpPreference -ExclusionPath '${folder.replace(/['\u2018-\u201B]/g, q => q + q)}'`;
     const encoded = Buffer.from(inner, 'utf16le').toString('base64');
     spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
     return folder;
