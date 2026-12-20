@@ -1,7 +1,32 @@
-# BEAM Miner v0.6.2 launch kit
+# BEAM Miner v0.6.3 launch kit
 
-Everything needed to put the Windows release on beamportal.dev. Copy the sections you need.
-This release is advertised as **single-device accounts**. Linking several PCs exists in the app as a beta (on by default, can be switched off) and is not advertised yet.
+Everything needed to put the release on beamportal.dev. Copy the sections you need.
+v0.6.3 is the first full release: Windows and macOS, and linking several PCs/Macs with one account (out of beta).
+
+---
+
+## 1. Download links
+
+The GitHub release `v0.6.3` is published (2026-12-20), Windows and macOS in one release. Every link below is permanent: it always serves the newest release.
+
+| What | Link | Size |
+|---|---|---|
+| **Windows (one click)** | https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-Setup.exe | 116 MB |
+| **Mac, one-line install (recommended)** | Terminal: `curl -fsSL https://github.com/Gooby0414/beam-miner/releases/latest/download/install.sh \| bash` | |
+| Mac disk image, Apple Silicon (M1-M4) | https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-mac-arm64.dmg | 115 MB |
+| Mac disk image, Intel | https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-mac-x64.dmg | 122 MB |
+| Checksums / signature | https://github.com/Gooby0414/beam-miner/releases/latest/download/SHA256SUMS.txt, https://github.com/Gooby0414/beam-miner/releases/latest/download/SHA256SUMS.txt.sig | |
+| Always-latest page | https://github.com/Gooby0414/beam-miner/releases/latest | |
+| Source code | https://github.com/Gooby0414/beam-miner | |
+
+SHA-256 (v0.6.3):
+```
+782780d79fb7271b594da453dae167087519c90d5a3d8b063c87755fdf0865c2  BEAM-Miner-Setup.exe
+2e5ebf299c2a7367f4444056a5448d70c22af0ca8a4fbd87cf93a0ce6b1fcd35  BEAM-Miner-mac-arm64.dmg
+4f04e890a60f423c79f133d5724be22ce4c22224787ab0f506b890250a56e5da  BEAM-Miner-mac-x64.dmg
+```
+
+Releasing: `npm run ship`, commit + push, `npm run ship:mac`, `npm run release:github`. The last one uploads the stable names above, so the site's links never need editing. Installed copies update themselves (also while mining).
 
 ---
 
