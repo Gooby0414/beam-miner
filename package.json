@@ -1,7 +1,7 @@
 {
   "name": "beam-miner",
   "productName": "BEAM Miner",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Free, transparent, user-controlled cryptocurrency mining manager for Windows and macOS. No developer fees, no telemetry.",
   "main": "src/main/main.js",
   "author": "BEAM",
@@ -16,7 +16,8 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "ship": "npm test && npm version patch --no-git-tag-version && npm run dist && npm run checksums",
     "dist:mac": "electron-builder --mac --publish never",
-    "ship:mac": "node scripts/ship-mac.js"
+    "ship:mac": "node scripts/ship-mac.js",
+    "release:github": "node scripts/release-github.js"
   },
   "dependencies": {
     "systeminformation": "6.0.2"

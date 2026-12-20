@@ -2,11 +2,11 @@
 
 **Your hardware. Your crypto. Your control.**
 
-BEAM Miner is a free, open-source cryptocurrency mining manager for Windows. It finds what your PC can mine, runs vetted mining engines, compares real net profit, and pays out to wallets you choose. There is **no developer fee, no telemetry, and no remote access**.
+BEAM Miner is a free, open-source cryptocurrency mining manager for Windows and macOS. It finds what your PC can mine, runs vetted mining engines, compares real net profit, and pays out to wallets you choose. There is **no developer fee, no telemetry, and no remote access**.
 
-> **Status: public preview (v0.6.2). Windows 10/11, CPU and NVIDIA GPU mining, paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Free, open source, 0% developer fee.** macOS is in beta (CPU mining with XMRig). AMD GPU mining telemetry and schedules are not built yet.
+> **Status: v0.6.3, first full release. Windows 10/11 (CPU and NVIDIA GPU) and macOS 12+ (Apple Silicon and Intel, CPU), paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Link your PCs and Macs with one account. Free, open source, 0% developer fee.** AMD GPU mining is not built yet. MacBooks pause mining on battery unless "Keep mining on battery power" is on in Settings.
 >
-> **Downloads:** Windows 10/11 ([latest release](https://github.com/Gooby0414/beam-miner/releases/latest)). macOS beta: open Terminal and paste `curl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/mac-beta/install.sh | bash` ([mac-beta release](https://github.com/Gooby0414/beam-miner/releases/tag/mac-beta)).
+> **Downloads:** Windows: [BEAM-Miner-Setup.exe](https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-Setup.exe). Mac: open Terminal and paste `curl -fsSL https://github.com/Gooby0414/beam-miner/releases/latest/download/install.sh | bash`, or the [Apple Silicon](https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-mac-arm64.dmg) / [Intel](https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-mac-x64.dmg) disk image. All files: [latest release](https://github.com/Gooby0414/beam-miner/releases/latest).
 
 ## What works today (v0.2.0)
 - Hardware detection: CPU, RAM, OS, NVIDIA GPUs (accurate VRAM via `nvidia-smi`), AMD/Intel GPUs (via Windows WMI)

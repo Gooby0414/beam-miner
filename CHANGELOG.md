@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.3 (Windows and macOS): first full release
+- macOS is a full release: Mac builds are now in the main GitHub release next to Windows, with permanent download links (install.sh, Apple Silicon and Intel .dmg). Macs update from the main release.
+- Linking your PCs is out of beta.
+- MacBooks: the Mining page says up front that mining pauses on battery unless "Keep mining on battery power" is on.
+
 ## 0.6.2 (Windows and macOS)
 - Updates now install while mining (a short restart, then mining resumes). Before, a PC that mined nonstop never restarted and so stayed on an old version.
 - The Gemini key has its own timestamp: changing a setting on a PC without a key no longer removes the key from your other PCs.

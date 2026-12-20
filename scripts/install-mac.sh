@@ -1,13 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # BEAM Miner for macOS, one-line install:
-#   curl -fsSL https://github.com/Gooby0414/beam-miner/releases/download/mac-beta/install.sh | bash
+#   curl -fsSL https://github.com/Gooby0414/beam-miner/releases/latest/download/install.sh | bash
 # Downloads the build for this Mac's chip from the official GitHub release, checks its SHA-256
 # against the release's checksum list, installs it into Applications and opens it.
 # Installed copies then update themselves (Ed25519-signed updates only).
 set -euo pipefail
 
-REL="https://github.com/Gooby0414/beam-miner/releases/download/mac-beta"
+REL="https://github.com/Gooby0414/beam-miner/releases/latest/download"
 case "$(uname -m)" in
   arm64) ARCH=arm64 ;;
   x86_64) ARCH=x64 ;;

@@ -50,8 +50,8 @@ function verifySignature(text, sigBase64, publicKeyPem = RELEASE_PUBLIC_KEY) {
   }
 }
 
-// macOS builds ship as a zip per chip (arm64 = Apple Silicon, x64 = Intel), from the rolling "mac-beta" release.
-const MAC_TAG = 'mac-beta';
+// macOS builds ship as a zip per chip (arm64 = Apple Silicon, x64 = Intel) in the same GitHub release as Windows.
+// (0.6.0-0.6.2 read a separate "mac-beta" release; ship-mac keeps it current so those copies can reach this version.)
 const assetName = (kind, version, arch = process.arch) => kind === 'mac' ? `BEAM-Miner-${version}-mac-${arch}.zip` : `BEAM-Miner-${version}-${kind}.exe`;
 
 function installKind(app) {
@@ -100,7 +100,6 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
 
   // Each source returns null (no release) or { latest, sums, sig, fetch(file) -> sha256 }.
   async function fromGitHub() {
-    if (kind === 'mac') return fromMacBeta();
     const res = await net.request(`https://api.github.com/repos/${REPO}/releases/latest`,
       { purpose: 'Update check', accept: 'application/vnd.github+json' });
     if (res.status === 404) return null;
@@ -122,31 +121,6 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     };
   }
 
-  // macOS: one rolling pre-release; the version is read from the zip names in its signed checksum list.
-  async function fromMacBeta() {
-    const res = await net.request(`https://api.github.com/repos/${REPO}/releases/tags/${MAC_TAG}`,
-      { purpose: 'Update check', accept: 'application/vnd.github+json' });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status}`);
-    const rel = await res.json();
-    const find = name => rel.assets?.find(a => a.name === name)?.browser_download_url;
-    const [sumsUrl, sigUrl] = [find('SHA256SUMS.txt'), find('SHA256SUMS.txt.sig')];
-    if (!sumsUrl || !sigUrl) throw new Error('This release is not signed, so it will not be installed.');
-    const sums = await text(sumsUrl, 'Update checksums');
-    const latest = latestInSums(sums, 'mac');
-    if (!latest) return null;
-    if (!isNewer(latest, currentVersion)) return { latest };
-    const zipUrl = find(assetName('mac', latest));
-    if (!zipUrl) throw new Error(`This release has no ${assetName('mac', latest)}.`);
-    return {
-      latest, sums, sig: await text(sigUrl, 'Update signature'),
-      async fetch(file) {
-        const dl = await net.request(zipUrl, { purpose: 'Update download', timeoutMs: 15 * 60 * 1000 });
-        if (!dl.ok) throw new Error(`Download failed: HTTP ${dl.status}`);
-        return save(Readable.fromWeb(dl.body), file);
-      },
-    };
-  }
 
   async function fromFolder() {
     const read = f => fs.readFileSync(path.join(localFolder, f), 'utf8');
@@ -244,4 +218,4 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
   };
 }
 
-module.exports = { createUpdater, isNewer, parseSums, latestInSums, verifySignature, assetName, REPO, MAC_TAG, RELEASE_PUBLIC_KEY };
+module.exports = { createUpdater, isNewer, parseSums, latestInSums, verifySignature, assetName, REPO, RELEASE_PUBLIC_KEY };

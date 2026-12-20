@@ -181,3 +181,5 @@ body.gated .sidebar-foot::before { content: 'Sign in to get started.'; display: 
 #acct-pcs td, .an-legend span { overflow-wrap: anywhere; }
 .pc-badge { font-size: 10.5px; color: var(--accent); border: 1px solid currentColor; border-radius: 999px; padding: 0 6px; margin-left: 4px; white-space: nowrap; }
 .mac #engine-allow { display: none !important; }
+.mac-only { display: none; }
+.mac .mac-only { display: block; }
