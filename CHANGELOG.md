@@ -2,6 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.8 (Windows and macOS): Electron update
+- Updated Electron, the framework the app runs on, from 45.8.0 to 45.8.2, which brings the latest Chromium patches. Nothing else in the app changed.
+
 ## 0.6.7 (Windows and macOS): fourth security review fixes
 From a fourth AI-agent security review (56 testers).
 - Release checks: every file inside the app package is now compared one by one with this source, and nothing may be missing, extra, linked or hidden. A release is refused if the source folder holds files that aren't in the public repository.

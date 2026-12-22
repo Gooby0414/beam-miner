@@ -6,7 +6,7 @@ Status: Phase 1 (foundation) implemented. Everything marked *planned* does not e
 
 | Choice | Picked | Rejected alternatives |
 |---|---|---|
-| Desktop shell | **Electron 45** (pinned 45.8.0) | **Tauri**: smaller binaries and a Rust core, but needs a Rust + MSVC toolchain on every contributor's machine and in CI; worth revisiting later. **.NET WPF/WinUI**: strong Windows integration, but .NET 8 support ended Nov 2026, WPF theming is slow to build, and a portable build is harder. |
+| Desktop shell | **Electron 45** (pinned 45.8.2) | **Tauri**: smaller binaries and a Rust core, but needs a Rust + MSVC toolchain on every contributor's machine and in CI; worth revisiting later. **.NET WPF/WinUI**: strong Windows integration, but .NET 8 support ended Nov 2026, WPF theming is slow to build, and a portable build is harder. |
 | Language | Plain JavaScript (CommonJS), no build step | TypeScript adds a compiler to the supply chain and a build step; JSDoc types can be added later. |
 | UI | Vanilla HTML/CSS/JS, no framework | React/Vue add hundreds of transitive packages to audit, for a UI this size. |
 | Hardware | `systeminformation` 6.0.2 (MIT, zero dependencies) plus `nvidia-smi` | LibreHardwareMonitor gives CPU temperatures but needs a kernel driver, a security risk we don't want in v1. |
