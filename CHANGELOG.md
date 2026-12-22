@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.7 (Windows and macOS): fourth security review fixes
+From a fourth AI-agent security review (56 testers).
+- Release checks: every file inside the app package is now compared one by one with this source, and nothing may be missing, extra, linked or hidden. A release is refused if the source folder holds files that aren't in the public repository.
+- Mining: a miner that can't start now says why instead of showing "mining". Stop works while mining is still starting, and nothing can leave a second miner running. If a graphics card isn't found once, GPU mining stays on for next time. The auto-switch never mines an algorithm you skipped.
+- Engines: installing and mining should work when your Windows user name has letters like é or Ł. A failed install shows the real reason.
+- PC linking: PCs find each other again after a new router, on larger home networks, and right after sleep. After signing out and in, your other PCs send their history again. A captured message can't be replayed to another PC, and a slow or broken PC can't pile up work.
+- Gemini key: an old key on one PC can't replace a newer one, and signing out removes the key from that PC. If someone else signs in on that computer, your history isn't shared with them.
+- Updates: if an update can't start, the app keeps running and mining, and it doesn't retry in a loop. Slow connections no longer time out. On a Mac, other users can open the app after an update, and an update never replaces the app while it is open.
+- macOS 13 (Ventura) or newer is now stated and checked: earlier versions said 12, but the app is built for 13.
+- Worker names copied from your Mac's or device's name are replaced once with beam-xxxxxx, and clearing the Worker name box now really clears it.
+- Opening the app again brings its window back from the tray. "Launch on login" works in the portable version. A damaged settings file is reported instead of silently reset.
+- The Transparency page and documents now mention home-network linking and the engine developers' own fee connections.
+
 ## 0.6.6 (Windows and macOS): third security review fixes
 From a third AI-agent security review.
 - Release checks: Mac zips and disk images are accepted only in one exact layout (every byte accounted for, one partition, consistent file tables), every signature is recomputed, and Info.plist and package.json are compared in full. Windows installers now get the same kind of check: their contents must be official Electron plus this source.

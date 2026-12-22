@@ -1,6 +1,6 @@
 # macOS release plan
 
-**Status: Coming soon. No macOS build exists.** Windows ships first. The owner decides timing, and no date is promised.
+**Status: released (macOS 13 or newer, CPU mining).** Not notarized: there is no paid Apple Developer account. Below is the original plan, kept for reference.
 
 ## Approach
 One product with separate native downloads: the same Electron codebase and shared logic, with platform modules where the OS differs. A DMG and a signed, notarized `.app` bundle.

@@ -681,3 +681,53 @@ test('net: a redirect to another site never carries the API key', async () => {
   try { await net.request('https://generativelanguage.googleapis.com/v1/models', { purpose: 'test', headers: { 'x-goog-api-key': 'k' } }); } finally { globalThis.fetch = real; }
   assert.deepEqual(seen, [['generativelanguage.googleapis.com', true], ['github.com', false]]);
 });
+
+test('config: a byte order mark is fine, and a damaged file is reported', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-bom-')), file = path.join(dir, 'settings.json');
+  const mine = config.applyPatch(config.defaults(), { 'limits.cpuMaxTempC': 75 });
+  fs.writeFileSync(file, '\ufeff' + JSON.stringify(mine));
+  let bad = null;
+  assert.equal(config.load(file, f => { bad = f; }).limits.cpuMaxTempC, 75); assert.equal(bad, null);
+  fs.writeFileSync(file, '{oops');
+  config.load(file, f => { bad = f; });
+  assert.ok(fs.existsSync(bad));
+});
+
+test('miner: an engine that can not start says so and stops', async () => {
+  const { createMiner } = require('../src/main/miner');
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-ns-')), events = [];
+  const m = createMiner({ device: 'cpu', exePath: path.join(workDir, 'none.exe'), workDir, onEvent: e => events.push(e) });
+  m.start({ address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', worker: 'w', threads: 1 });
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(m.status().want, false); assert.equal(m.status().running, false);
+  assert.match(m.status().error, /ENOENT/); assert.equal(events.at(-1), 'stopped');
+  m.stop();
+});
+
+test('net: a big download may be slow but not silent', async () => {
+  const net = require('../src/main/net'), realFetch = global.fetch;
+  const body = gap => new ReadableStream({ async start(c) { for (let i = 0; i < 5; i++) { await new Promise(r => setTimeout(r, gap)); try { c.enqueue(new Uint8Array([i])); } catch { return; } } try { c.close(); } catch { /* cancelled */ } } });
+  const read = async gap => { let n = 0; global.fetch = async (u, o) => { const s = body(gap); return new Response(s.pipeThrough(new TransformStream(), { signal: o.signal })); };
+    const res = await net.request('https://github.com/x', { purpose: 'test', stallMs: 200 }); for await (const c of res.body) n += c.length; return n; };
+  try {
+    assert.equal(await read(80), 5, '400 ms in all, never 200 ms without data');
+    await assert.rejects(read(600), /stopped responding/);
+  } finally { global.fetch = realFetch; }
+});
+
+const distDir = path.join(__dirname, '..', 'dist');
+test('updater: an install that can not start leaves the app running and is not retried at once', { skip: (process.platform !== 'win32' || !fs.existsSync(path.join(distDir, 'SHA256SUMS.txt.sig'))) && 'no signed build here' }, async () => {
+  const cp = require('node:child_process'), realSpawn = cp.spawn, mod = require.resolve('../src/main/updater');
+  const userData = fs.mkdtempSync(path.join(__dirname, '..', 'runtime', 'upd-test-')); // the antivirus-excluded folder
+  let quits = 0, runs = 0;
+  delete require.cache[mod];
+  cp.spawn = () => { runs++; return { pid: undefined, on() {}, unref() {} }; }; // nothing is ever run
+  try {
+    const u = require('../src/main/updater').createUpdater({ isPackaged: true, getPath: () => userData, quit: () => { quits++; } }, '0.0.1', { localFolder: distDir });
+    assert.equal((await u.check()).status, 'ready', u.status().message);
+    assert.throws(() => u.install(), /did not start/);
+    assert.equal(runs, 1); assert.equal(quits, 0); assert.equal(u.status().status, 'error');
+    assert.equal((await u.check()).status, 'available');
+    assert.match(u.status().message, /could not be installed automatically/);
+  } finally { cp.spawn = realSpawn; delete require.cache[mod]; fs.rmSync(userData, { recursive: true, force: true }); }
+});

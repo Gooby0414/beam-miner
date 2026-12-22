@@ -41,6 +41,8 @@ function strictPlist(input) {
     const raw = text.slice(at, stop);
     if (/&(?!(?:amp|lt|gt|quot|apos);)/.test(raw)) bad('unusual character entity');
     at = stop + name.length + 3;
+    // Two decoders can read sloppy base64 (a "-", a "=" in the middle) as different bytes.
+    if (name === 'data') { const b = raw.replace(/\s+/g, ''); if (Buffer.from(b, 'base64').toString('base64') !== b) bad('unusual base64'); }
     if (name !== 'key') { value(); continue; }
     const top = stack.at(-1);
     if (!top || top.tag !== 'dict' || top.key) bad('misplaced key');

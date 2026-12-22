@@ -7,7 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const dgram = require('node:dgram');
 const crypto = require('node:crypto');
-const { createAccount, deriveKey, seal, open, accountTag, broadcastOf } = require('../src/main/account');
+const { createAccount, deriveKey, seal, open, accountTag, broadcastOf, netOf, inNet, cleanSample } = require('../src/main/account');
 
 const ADDR = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', PW = 'Green-Tractor-49-Lamp', ME = '11111111-1111-4111-8111-111111111111';
 const root = deriveKey(ADDR, PW);
@@ -145,4 +145,74 @@ test('announces have one size whatever the PC is called, and go to the right bro
   assert.ok([...sizes][0] < 1400, 'fits one packet');
   assert.equal(broadcastOf('192.168.1.20', '255.255.255.0'), '192.168.1.255');
   assert.equal(broadcastOf('10.1.2.3', '255.255.0.0'), '10.1.255.255');
+});
+
+test('home networks follow the real subnet, never wider than /16', () => {
+  const home = netOf('192.168.4.10', 22);
+  assert.equal(home, '192.168.4.0/22');
+  assert.ok(inNet('192.168.5.11', home)); assert.ok(!inNet('192.168.8.1', home));
+  assert.equal(netOf('10.1.2.3', 8), '10.1.0.0/16');
+  assert.ok(inNet('192.168.1.7', '192.168.1.0/24')); assert.ok(!inNet('192.168.0.7', '192.168.1.0/24'));
+});
+
+test('after a day without a sync a PC on a new network is heard again', async () => {
+  const { a, udpPort } = await setup({}, { homeNets: ['192.168.1'], lastSyncAt: Date.now() - 25 * 3600e3 });
+  const p = await fakePeer(udpPort, 1, b => ({ ok: true, have: 0, re: b.subarray(0, 12).toString('hex') }));
+  await p.send(p.packet());
+  assert.equal(a.status().peers.length, 1);
+  assert.ok(p.got.length > 0, 'and gets this PC\'s status');
+  p.close(); a.stop();
+});
+
+test('a message meant for another PC is refused; samples dated ahead wait; tiny speeds are dropped', async () => {
+  const { a, post, send } = await setup();
+  assert.equal(await send({ from: id(1), to: id(2), t: Date.now() }), 403);
+  const s = t => ({ t, cpu: { algo: 'yescrypt', hs: 100, sats: 1 } });
+  const now = Date.now(), r = await post(seal(enc, { from: id(1), to: ME, t: now, samples: [s(now - 1000), s(now + 300000)] }));
+  assert.equal(r.body.have, now - 1000);
+  assert.equal(cleanSample({ t: now, cpu: { algo: 'yescrypt', hs: 1e-300, sats: 1 } }, now).cpu.hs, null);
+  a.stop();
+});
+
+test('history is sent again to a PC that signed out and back in, once', async () => {
+  const now = Date.now(), own = [1, 2, 3].map(i => ({ t: now - i * 300000 })).reverse();
+  const { a, udpPort } = await setup({ readOwnHistory: since => own.filter(s => s.t >= since) });
+  let slot = id(8), have = 0;
+  const p = await fakePeer(udpPort, 1, b => {
+    const m = open(enc, b);
+    if (m.slot === slot && m.samples.length) have = m.samples.at(-1).t;
+    return { ok: true, have, slot, re: b.subarray(0, 12).toString('hex') };
+  });
+  await p.send(p.packet()); await a.pushAll();
+  assert.equal(have, now - 300000);
+  p.got.length = 0; await a.pushAll();
+  assert.deepEqual(p.got.map(m => m.samples.length), [0], 'nothing new, nothing sent');
+  slot = id(9); have = 0; p.got.length = 0; // that PC forgot everything
+  await a.pushAll();
+  assert.deepEqual(p.got.map(m => m.samples.length), [0, 3]);
+  p.close(); a.stop();
+});
+
+test('a PC that never finishes answering gets one sync at a time', async () => {
+  const { a, udpPort } = await setup();
+  let hits = 0;
+  const slow = http.createServer((q, r) => { hits++; q.resume(); r.writeHead(200); r.write('x'); });
+  await new Promise(r => slow.listen(0, '127.0.0.1', r));
+  const p = await fakePeer(udpPort, 1, () => ({}));
+  await p.send(p.packet({ port: slow.address().port }));
+  for (let i = 0; i < 20; i++) a.pushAll();
+  await wait(200);
+  assert.equal(hits, 1);
+  slow.closeAllConnections(); slow.close(); p.close(); a.stop();
+});
+
+test('an old Gemini key is only offered: any key saved since wins', async () => {
+  const applied = [], { a, send } = await setup({ getShared: () => ({ settings: {}, gemini: 'x' }), applyShared: s => { applied.push(s); return { settings: true, gemini: true }; } });
+  a.offerKey();
+  assert.equal(a.keyAt, 1);
+  await send({ from: id(1), t: Date.now(), sharedAt: 0, keyAt: 1000, shared: { gemini: 'newer' } });
+  assert.equal(applied.at(-1)?.gemini, 'newer');
+  a.offerKey();
+  assert.equal(a.keyAt, 1000, 'never downgraded');
+  a.stop();
 });

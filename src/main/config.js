@@ -79,13 +79,16 @@ function applyPatch(current, patch) {
   return next;
 }
 
-function load(file) {
+/** onBad(copy): the file couldn't be read as settings; it was copied aside and the defaults are used. */
+function load(file, onBad = () => {}) {
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); } catch { return defaults(); }
   try {
-    return sanitize(JSON.parse(raw)).config;
+    return sanitize(JSON.parse(raw.replace(/^\ufeff/, ''))).config;
   } catch {
-    fs.copyFileSync(file, `${file}.corrupt-${Date.now()}`); // keep the bad file for the user to inspect
+    const copy = `${file}.corrupt-${Date.now()}`;
+    fs.copyFileSync(file, copy); // keep the bad file for the user to inspect
+    onBad(copy);
     return defaults();
   }
 }

@@ -11,9 +11,8 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { sys32 } = require('../src/main/sysdir');
 const { readZip } = require('./lib/zipread');
-const { verifyAsar, fuseWire, expectedFuses, APP_UPDATE_YML } = require('./verify-mac-build');
+const { verifyAsar, cachedElectron, fuseWire, expectedFuses, APP_UPDATE_YML } = require('./verify-mac-build');
 
-const root = path.join(__dirname, '..');
 const pkg = require('../package.json');
 const ELECTRON = require('electron/package.json').version;
 const EXE = `${pkg.build.productName}.exe`;
@@ -21,14 +20,7 @@ const ELEVATE = '9b1fbf0c11c520ae714af8aa9af12cfd48503eedecd7398d8992ee94d1b4dc3
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 
 function official() {
-  const name = `electron-v${ELECTRON}-win32-x64.zip`, want = require('electron/checksums.json')[name];
-  const file = path.join(root, 'runtime', 'electron-cache', name);
-  if (!fs.existsSync(file)) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    execFileSync('curl', ['-fsSL', '-o', file, `https://github.com/electron/electron/releases/download/v${ELECTRON}/${name}`], { stdio: 'inherit' });
-  }
-  if (!want || hash(fs.readFileSync(file)) !== want) throw new Error(`${name} does not match Electron's published checksum`);
-  return readZip(file);
+  return readZip(cachedElectron(`electron-v${ELECTRON}-win32-x64.zip`));
 }
 
 /** PE file: header with the parts a resource edit changes blanked out, and every section's bytes by name. */

@@ -125,17 +125,21 @@ function createEngines(baseDir, engine = XMRIG) {
       fs.mkdirSync(work, { recursive: true });
       blocked = false;
       const zip = path.join(work, IS_MAC ? 'download.tar.gz' : 'download.zip');
-      const res = await net.request(engine.url, { purpose: `Download ${engine.name} ${engine.version}`, timeoutMs: 10 * 60 * 1000 });
+      const res = await net.request(engine.url, { purpose: `Download ${engine.name} ${engine.version}`, stallMs: 60000 });
       if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(zip));
       if (await sha256File(zip) !== engine.sha256) throw new Error(`The download does not match ${engine.name}'s published SHA-256. It was deleted and nothing was installed.`);
+      let failed = null;
       try {
-        // Windows 10/11 and macOS both ship bsdtar, which extracts zip and tar.gz files.
-        await promisify(execFile)(IS_MAC ? '/usr/bin/tar' : sys32('tar.exe'), ['-xf', zip, '-C', work], { windowsHide: true });
+        // Windows 10/11 and macOS both ship bsdtar, which extracts zip and tar.gz files. Run inside the folder with a bare file
+        // name: Windows' tar can't open a path with letters outside this PC's code page (a user name like "Łukasz").
+        await promisify(execFile)(IS_MAC ? '/usr/bin/tar' : sys32('tar.exe'), ['-xf', path.basename(zip)], { cwd: work, windowsHide: true });
         if (IS_MAC) fs.chmodSync(path.join(work, engine.exe), 0o755);
         fs.rmSync(zip, { force: true });
         await new Promise(r => setTimeout(r, 1500)); // give real-time antivirus a moment to act, so we report it honestly
-      } catch { /* antivirus locked or removed the archive */ }
+      } catch (err) { failed = err; } // antivirus locked or removed something, or unpacking really failed
+      const why = String(failed?.stderr || failed?.message || '').trim().split('\n').pop();
+      if (failed && fs.existsSync(zip) && !/virus|unwanted|denied|permi/i.test(why)) throw new Error(`Couldn't unpack ${engine.name}: ${why}`);
       blocked = !fs.existsSync(path.join(work, engine.exe));
       if (blocked) return status();
       fs.writeFileSync(path.join(work, 'installed.json'), JSON.stringify({ version: engine.version, installedAt: new Date().toISOString() }));

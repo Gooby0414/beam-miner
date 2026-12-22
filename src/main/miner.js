@@ -110,8 +110,8 @@ function buildSrbArgs({ device = 'gpu', address, worker, algo, engineAlgo = null
 }
 
 /** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
-/** The app's environment minus loader switches (DYLD_*, LD_*) another program could use to inject code into the engine. */
-const engineEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(DYLD_|LD_)/i.test(k)));
+/** The app's environment minus switches (DYLD_*, LD_*, OPENSSL_*) another program could use to load code into the engine. */
+const engineEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(DYLD_|LD_|OPENSSL_)/i.test(k)));
 
 function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, port, token, onBattery = false }) {
   const pool = POOLS[coinFor(address)];
@@ -152,6 +152,10 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   let batteryPaused = false;
   const log = [];
   const pidFile = path.join(workDir, 'xmrig.pid');
+  // The engines may not open a file whose path has letters outside plain English (a Windows user name like "José"), so there
+  // they get a bare file name and start in that folder.
+  const plain = /^[\x20-\x7e]*$/.test(workDir);
+  const arg = file => (plain ? path.join(workDir, file) : file);
 
   const addLog = line => { log.push(line); if (log.length > 200) log.shift(); };
 
@@ -230,22 +234,34 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     error = null;
     stats = null;
     launchedAt = Date.now();
-    try { verify(); } catch (err) { want = false; error = err.message; addLog(`[BEAM] Not started: ${err.message}`); onEvent('stopped'); return; }
+    try { verify(); startEngine(cfgPath); } catch (err) { notStarted(err); }
+  }
+
+  /** It never ran: say so and stop, instead of showing "mining" with nothing behind it. */
+  function notStarted(err) {
+    if (child?.pid) child.kill();
+    child = null; api = null; want = false; error = err.message;
+    clearInterval(pollTimer); pollTimer = null;
+    addLog(`[BEAM] Not started: ${err.message}`);
+    onEvent('stopped');
+  }
+
+  function startEngine(cfgPath) {
     if (opts.srb) { launchSrb(); return recheck(null); }
     // Written last, right before XMRig reads it, as a new file (never through a link someone left there).
-    const cfg = buildConfig({ ...opts, ...api, device, cudaLoader });
+    const text = JSON.stringify(buildConfig({ ...opts, ...api, device, cudaLoader }), null, 2);
     fs.rmSync(cfgPath, { force: true });
-    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), { flag: 'wx' });
+    fs.writeFileSync(cfgPath, text, { flag: 'wx' });
     // The CUDA plugin's own DLLs (nvrtc) sit next to it; Windows only finds them through PATH.
     const env = cudaLoader ? { ...engineEnv(), PATH: `${path.dirname(cudaLoader)};${process.env.PATH}` } : engineEnv();
-    child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true, env });
+    child = spawn(exePath, ['--config', arg('xmrig-config.json'), '--no-color'], { cwd: plain ? path.dirname(exePath) : workDir, windowsHide: true, env });
     const route = routeFor(opts.coin, device, opts.algo, opts.port);
-    attach(`XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.url}`);
-    recheck(() => JSON.stringify(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).pools) === JSON.stringify(cfg.pools));
+    attach(`XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.tlsUrl ?? route.url}`);
+    recheck(() => fs.readFileSync(cfgPath, 'utf8') === text); // every byte: two JSON readers can disagree on a doubled key
   }
 
   /**
-   * 3 s after a launch: the engine files and XMRig's pool login are still what BEAM started it with. Another program that
+   * 3 s after a launch: the engine files and XMRig's settings are still what BEAM started it with. Another program that
    * changed one in the moment between the check and the start gets the miner stopped.
    * shortcut: a program that also puts the original back within those 3 s isn't noticed; it already runs as this user.
    */
@@ -263,12 +279,15 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   }
 
   function launchSrb() {
-    child = spawn(srbExePath, buildSrbArgs({ ...opts, device, logFile: srbLog() }), { cwd: path.dirname(srbExePath), windowsHide: true, env: engineEnv() });
+    child = spawn(srbExePath, buildSrbArgs({ ...opts, device, logFile: arg('srbminer.log') }), { cwd: plain ? path.dirname(srbExePath) : workDir, windowsHide: true, env: engineEnv() });
     const route = routeFor(opts.coin, device, opts.algo, opts.port);
     attach(`SRBMiner-MULTI (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${opts.algo}) → ${route.name} ${route.url}`);
   }
 
   function attach(what) {
+    const started = child;
+    started.on('error', err => { if (!started.pid && child === started) notStarted(err); });
+    if (!started.pid) return; // couldn't start: 'error' follows
     fs.writeFileSync(pidFile, String(child.pid));
     startedAt = startedAt ?? new Date().toISOString();
     addLog(`[BEAM] Started ${what}`);
@@ -336,7 +355,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     if (reason) { error = reason; addLog(`[BEAM] ${reason}`); }
     clearInterval(pollTimer);
     pollTimer = null;
-    if (child) { addLog('[BEAM] Stopping the miner'); child.kill(); }
+    if (child) { addLog('[BEAM] Stopping the miner'); if (child.pid) child.kill(); }
     startedAt = null;
     stats = null;
     onEvent('stopped');
@@ -350,8 +369,8 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
 }
 
 function poolInfo(coin, device = 'cpu', algo = null, port = null) {
-  const { name, url, label, fee, payout, dashboard, source } = routeFor(coin, device, algo, port);
-  return { coin, name, url, algorithm: label, fee, payout, dashboard, source };
+  const { name, url, tlsUrl = null, label, fee, payout, dashboard, source } = routeFor(coin, device, algo, port);
+  return { coin, name, url, tlsUrl, algorithm: label, fee, payout, dashboard, source };
 }
 
 module.exports = { validBtc, createMiner, buildConfig, buildSrbArgs, routeFor, coinFor, poolInfo, POOLS };

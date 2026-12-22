@@ -16,6 +16,8 @@ const gh = (...a) => execFileSync('gh', a, { cwd: root, encoding: 'utf8' });
 // Both platforms are checked against this checkout, so it has to be exactly what's public.
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
 if (git('status', '--porcelain', '--untracked-files=no')) throw new Error('Commit your changes first: the release is verified against this checkout.');
+const stray = git('status', '--porcelain', '--untracked-files=all', '--ignored', '--', 'src');
+if (stray) throw new Error(`Files under src/ that aren't in git would be packed into the app:\n${stray}`);
 git('fetch', '-q', 'origin', 'main');
 if (git('rev-parse', 'HEAD') !== git('rev-parse', 'origin/main')) throw new Error('Push your commits first.');
 

@@ -8,9 +8,10 @@
 set -euo pipefail
 
 REL="https://github.com/Gooby0414/beam-miner/releases/latest/download"
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ] || { echo "BEAM Miner needs macOS 13 (Ventura) or newer; this Mac has $(sw_vers -productVersion)." >&2; exit 1; }
 case "$(uname -m)" in
   arm64) ARCH=arm64 ;;
-  x86_64) ARCH=x64 ;;
+  x86_64) ARCH=x64; [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ] || ARCH=arm64 ;; # Apple chip, Terminal running in Rosetta
   *) echo "This Mac's chip ($(uname -m)) isn't supported." >&2; exit 1 ;;
 esac
 
@@ -42,7 +43,8 @@ fi
 
 # Keep the old copy until the new one is in place, so a failed copy never leaves you without the app.
 OLD="$TMP/old.app"
-[ ! -e "$DEST/BEAM Miner.app" ] || mv "$DEST/BEAM Miner.app" "$OLD"
+[ ! -e "$DEST/BEAM Miner.app" ] || mv "$DEST/BEAM Miner.app" "$OLD" || {
+  echo "Could not replace $DEST/BEAM Miner.app. If another account on this Mac installed it, run this from that account." >&2; exit 1; }
 if ! mv "$TMP/x/BEAM Miner.app" "$DEST/"; then
   rm -rf "$DEST/BEAM Miner.app"
   [ ! -e "$OLD" ] || mv "$OLD" "$DEST/BEAM Miner.app"

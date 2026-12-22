@@ -4,7 +4,7 @@
 
 BEAM Miner is a free, open-source cryptocurrency mining manager for Windows and macOS. It finds what your PC can mine, runs vetted mining engines, compares real net profit, and pays out to wallets you choose. There is **no developer fee, no telemetry, and no remote access**.
 
-> **Status: v0.6.6. Windows 10/11 (CPU and NVIDIA GPU) and macOS 12+ (Apple Silicon and Intel, CPU), paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Link your PCs and Macs with one account. Free, open source, 0% developer fee.** AMD GPU mining is not built yet. MacBooks pause mining on battery unless "Keep mining on battery power" is on in Settings.
+> **Status: v0.6.7. Windows 10/11 (CPU and NVIDIA GPU) and macOS 13+ (Apple Silicon and Intel, CPU), paid in BTC to your own receiving address (CPU via unMineable, GPU via zpool) or XMR (MoneroOcean). Link your PCs and Macs with one account. Free, open source, 0% developer fee.** AMD GPU mining is not built yet. MacBooks pause mining on battery unless "Keep mining on battery power" is on in Settings.
 >
 > **Downloads:** Windows: [BEAM-Miner-Setup.exe](https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-Setup.exe). Mac: open Terminal and paste `curl -fsSL https://github.com/Gooby0414/beam-miner/releases/latest/download/install.sh | bash`, or the [Apple Silicon](https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-mac-arm64.dmg) / [Intel](https://github.com/Gooby0414/beam-miner/releases/latest/download/BEAM-Miner-mac-x64.dmg) disk image. All files: [latest release](https://github.com/Gooby0414/beam-miner/releases/latest).
 
@@ -30,7 +30,7 @@ Schedules and gaming mode, AMD live telemetry, Apple notarization for the Mac bu
 - Electron 45 marks the synchronous `safeStorage` API as deprecated; migration is tracked.
 
 ## Install
-**No release is published yet.** BEAM Miner is in early development and is not ready for everyday use. When releases start, they will be `BEAM-Miner-<version>-setup.exe` (installer) and `-portable.exe` (no install) on the Releases page, with signed checksums ([how to verify](docs/BUILD.md#verify-a-download)). Until then you can build it from source (below).
+Use the download links at the top. The [latest release](https://github.com/Gooby0414/beam-miner/releases/latest) has the Windows installer and a portable exe, the Mac disk images and zips, and signed checksums ([how to verify](docs/BUILD.md#verify-a-download)). You can also build it from source (below).
 
 ## Develop
 ```powershell

@@ -14,7 +14,7 @@ node node_modules/electron/install.js   # fetches the Electron binary (checksum-
 npm test
 npm run dist                            # dist/BEAM-Miner-<ver>-setup.exe and -portable.exe
 npm run checksums                       # dist/SHA256SUMS.txt (+ .sig if the release key is present)
-npm run sbom > dist/sbom.cdx.json
+npm run -s sbom > dist/sbom.cdx.json
 ```
 npm 11 blocks dependency install scripts by default. Only Electron's binary download is needed, and the second line runs it explicitly. `electron-winstaller`'s script is denied in `package.json` (`allowScripts`).
 
@@ -26,7 +26,7 @@ Compare with `SHA256SUMS.txt` on the GitHub release page. Then check that list's
 ```powershell
 node -e "const c=require('crypto'),f=require('fs');console.log(c.verify(null,f.readFileSync('SHA256SUMS.txt'),f.readFileSync('release-key.pub.pem'),Buffer.from(f.readFileSync('SHA256SUMS.txt.sig','utf8').trim(),'base64'))?'SIGNATURE OK':'SIGNATURE INVALID')"
 ```
-GitHub also shows a build-provenance attestation for each release file (`gh attestation verify <file> --repo <owner>/beam-miner`).
+GitHub's own CI test builds carry a build-provenance attestation. The released files don't, so check those with the signature above.
 
 ## Release (owner)
 1. Bump `version` in package.json, update CHANGELOG.md, commit, tag `vX.Y.Z`.

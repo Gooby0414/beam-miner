@@ -18,6 +18,8 @@ test('mac build verification checks signatures, seal lists and plists in full', 
   const edit = (f, rel, fn) => { const e = f.get(rel); e.data = Buffer.from(e.data); fn(e.data); };
   const FW = 'Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework';
   const MAIN = 'Contents/MacOS/BEAM Miner';
+  // An older build here may state another minimum macOS; only this test allows that, the release check doesn't.
+  require('../package.json').build.mac.minimumSystemVersion = original.get('Contents/Info.plist').data.toString().match(/LSMinimumSystemVersion<\/key>\s*<string>([\d.]+)/)[1];
   const base = check(() => {});
   // The build only matches the commit it was made from: with source edits since then, there's nothing to compare yet.
   const stale = base.split('\n').filter(l => l && !/(differs from|is not in) this checkout/.test(l));

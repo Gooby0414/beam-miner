@@ -369,7 +369,6 @@ async function renderAccount() {
   $('#acct-who').textContent = `Signed in as ${a.address.slice(0, 8)}…${a.address.slice(-6)}. This PC is "${a.me.name}", mining as worker "${a.me.worker}" (change the name in Settings).`;
   const warn = [];
   if (a.needsRejoin) warn.push('Security upgrade: to link your PCs, sign out and sign in again with a 14+ character password. Mining on this PC is not affected.');
-  if (a.strangers) warn.push(`A PC on your network uses this address with a different password, so it can't sync. Sign in there again with the same password.`);
   const names = [a.me.worker, ...a.peers.map(p => p.record?.worker).filter(Boolean)].map(w => w.toLowerCase());
   if (new Set(names).size < names.length) warn.push('Two of your PCs use the same worker name, so the pools count them as one. Give each PC its own name in Settings.');
   $('#acct-lan').checked = a.lan;
@@ -383,7 +382,7 @@ async function renderAccount() {
   for (const p of a.peers) {
     const n = p.online ? p.record?.now : null;
     const rm = el('button', { class: 'btn', text: 'Remove' });
-    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here. It can be let back in under Removed PCs.\n\nRemoving only hides it on this PC. If it was lost, stolen or hacked, it still knows your account password and can come back as a new PC: sign in again with a NEW password on every PC you keep.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
+    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here. It can be let back in under Removed PCs.\n\nRemoving only hides it on this PC. If it was lost, stolen or hacked, it still knows your account password and can come back as a new PC: sign in again with a NEW password on every PC you keep, then enter your Gemini key again and check the temperature limits and skipped algorithms, because it could have changed those.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
     rows.push(el('tr', {}, el('td', {}, el('span', { class: `dot${p.online ? ' on' : ''}` }), p.name), el('td', { text: 'Home network (encrypted)' }),
       el('td', { text: n ? dev(n.cpu) : 'offline' }), el('td', { text: n ? dev(n.gpu) : 'offline' }), el('td', { text: n ? pays(n.cpu, n.gpu) : '—' }),
       el('td', { text: p.online ? 'now' : ago(p.seen) }), el('td', {}, rm)));
@@ -396,6 +395,7 @@ async function renderAccount() {
       el('td', { text: pays(d.cpu, d.gpu) }), el('td', { text: ago(a.pool.at) }), el('td')));
   }
   $('#acct-pcs').replaceChildren(...rows);
+  $('#acct-alone').hidden = !a.lan || a.peers.length > 0;
   $('#acct-pool-note').hidden = !Object.keys(poolOnly).length && !a.pool?.errors?.length;
   $('#acct-pool-note').textContent = `"Pool report only" means the pools see that worker mining to your address but it isn't on this PC's network (or isn't signed in), so there are no temperatures or history for it. Pool speeds are estimates from shares and jump around.${a.pool?.errors?.length ? ` Couldn't reach: ${a.pool.errors.join('; ')}.` : ''}`;
   $('#acct-blocked-card').hidden = !a.blocked.length;
@@ -419,7 +419,7 @@ function wireAccount() {
   });
   $('#acct-lan').addEventListener('change', async ev => { await window.beam.accountLan(ev.target.checked); renderAccount(); });
   $('#acct-leave').addEventListener('click', async () => {
-    if (!confirm('Sign out on this PC? Mining stops until you sign in again. Your earnings at the pools and this PC\'s own history are kept.')) return;
+    if (!confirm('Sign out on this PC? Mining stops until you sign in again. The Gemini API key and your other PCs\' history are removed from this PC. Your earnings at the pools and this PC\'s own history are kept.')) return;
     await window.beam.accountLeave(); setSignedIn(false);
   });
   setInterval(async () => {
@@ -471,8 +471,8 @@ function lineChart(host, { series, from, to, fmt, hours, zero = true }) {
   const x = t => L + (t - from) / (to - from) * (W - L - R), y = yOf;
   const ns = 'http://www.w3.org/2000/svg', mk = (tag, a) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': series.map(s => s.name).join(' and ') + ' over time' });
-  for (let v = lo; v <= hi + step / 2; v += step) {
-    const yy = y(v);
+  for (let k = 0; k <= Math.min(10, Math.round((hi - lo) / step)); k++) {
+    const v = lo + k * step, yy = y(v);
     svg.append(mk('line', { class: 'grid-l', x1: L, x2: W - R, y1: yy, y2: yy }));
     const lab = mk('text', { class: 'ax', x: L - 8, y: yy + 4, 'text-anchor': 'end' }); lab.textContent = fmt(v, true); svg.append(lab);
   }
@@ -529,7 +529,7 @@ function analyticsPcs(data) {
   const pcs = [{ key: 'me', name: `${data.me.name} (this PC)`, samples: data.samples }];
   const synced = new Set([data.me.worker.toLowerCase()]);
   // Other PCs pick their own names: they can't borrow this PC's "(this PC)" label.
-  const theirs = n => String(n).replace(/\s*\((this pc|pool report)\)\s*$/i, '') || 'Unnamed PC';
+  const theirs = n => String(n).replace(/(\s*\((this pc|pool report)\))+\s*$/i, '') || 'Unnamed PC';
   for (const p of data.peers) { pcs.push({ key: p.id, name: theirs(p.name), samples: p.samples }); if (p.worker) synced.add(p.worker.toLowerCase()); }
   const pool = Object.create(null);
   for (const s of data.samples) for (const w of s.pool ?? []) {
@@ -595,7 +595,7 @@ async function renderAnalytics() {
       for (const s of p.samples) if (s[d]?.hs) (byAlgo[s[d].algo] ??= []).push(s[d].hs);
       const usual = Object.fromEntries(Object.entries(byAlgo).map(([a, v]) => [a, median(v)]));
       return { name: all ? p.name : d.toUpperCase(), color: all ? p.color : AN_COLOR[d],
-        points: bucketize(p.samples, from, to, s => s[d]?.hs ? { y: 100 * s[d].hs / usual[s[d].algo], note: `${fmtHr(s[d].hs)} on ${s[d].algo}` } : null) };
+        points: bucketize(p.samples, from, to, s => s[d]?.hs ? { y: Math.min(1000, 100 * s[d].hs / usual[s[d].algo]), note: `${fmtHr(s[d].hs)} on ${s[d].algo}` } : null) };
     });
     lineChart($(`#an-${d}`), { series, from, to, fmt: v => `${Math.round(v)}%`, hours });
     legend($(`#an-${d}`), all ? series : []);
@@ -613,6 +613,7 @@ async function renderAnalytics() {
   }
   const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
   const rows = Object.values(groups).sort((a, b) => a.pc.localeCompare(b.pc) || a.d.localeCompare(b.d) || b.n - a.n);
+  if (rows.length > 100) rows.splice(0, rows.length, ...rows.sort((a, b) => b.n - a.n).slice(0, 100)); // a PC sending made-up names can't fill the page
   $('#an-algos').replaceChildren(...(rows.length ? rows.map(g => el('tr', {},
     el('td', { text: all ? `${g.pc} · ${g.d.toUpperCase()}` : g.d.toUpperCase() }), el('td', { text: g.algo }), el('td', { text: fmtDur(g.n * everyMin * 60) }),
     el('td', { text: fmtHr(avg(g.hs)) }), el('td', { text: avg(g.sats) == null ? '—' : `${Math.round(avg(g.sats)).toLocaleString()} sats/day` })))
@@ -723,8 +724,6 @@ function wireMining() {
   const form = $('#mine-form');
   if (CONFIG.mining?.address) form.address.value = CONFIG.mining.address;
   if (CONFIG.mining?.worker) form.worker.value = CONFIG.mining.worker;
-  form.useCpu.checked = CONFIG.mining?.useCpu ?? true;
-  form.useGpu.checked = CONFIG.mining?.useGpu ?? true;
   form.consent.checked = Boolean(CONFIG.mining?.consented);
   $('#engine-install').addEventListener('click', async () => {
     $('#engine-install').disabled = true;
@@ -749,7 +748,7 @@ function wireMining() {
   });
   $('#engine-allow').addEventListener('click', async () => {
     const folder = await window.beam.allowEngineInDefender();
-    $('#engine-msg').textContent = `Approve the Windows prompt to exclude ${folder}, then click Download again.`;
+    if (folder) $('#engine-msg').textContent = `Approve the Windows prompt to exclude ${folder}, then click Download again.`;
   });
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
@@ -783,7 +782,7 @@ async function renderDevice() {
   const d = await window.beam.deviceInfo();
   const name = $('#device-form').elements['device.name'];
   name.value = d.name ?? ''; name.placeholder = d.hostname; // the computer's name is only a hint: saving the empty box must not store it
-  kv($('#device-kv'), [['Computer name', d.hostname], ['Device ID', d.id], ['Mode', 'Standalone (no account, nothing synced)']]);
+  kv($('#device-kv'), [['Computer name', d.hostname], ['Device ID', d.id]]);
 }
 
 // ---------- Settings ----------
@@ -798,6 +797,7 @@ function fillSettings() {
   document.querySelectorAll('[data-setting]').forEach(cb => {
     cb.checked = Boolean(cb.dataset.setting.split('.').reduce((o, k) => o?.[k], CONFIG));
   });
+  for (const k of ['useCpu', 'useGpu']) $('#mine-form')[k].checked = CONFIG.mining?.[k] ?? true; // an applied suggestion may have changed them
 }
 
 function flash(node, text, kind) {
@@ -823,6 +823,7 @@ function wireSettings() {
     catch (err) { flash($('#limits-msg'), String(err.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'err'); }
   });
   document.querySelectorAll('[data-setting]').forEach(cb => cb.addEventListener('change', async () => {
+    if (cb.dataset.setting === 'privacy.aiShareMiningData') aiHistory.length = 0; // earlier answers can hold your numbers
     try { CONFIG = await window.beam.setConfig({ [cb.dataset.setting]: cb.checked }); }
     catch { cb.checked = !cb.checked; }
   }));
@@ -835,7 +836,7 @@ function wireSettings() {
   renderDevice();
   });
   $('#update-check').addEventListener('click', async () => renderUpdate(await window.beam.checkForUpdates()));
-  $('#update-install').addEventListener('click', () => window.beam.installUpdate());
+  $('#update-install').addEventListener('click', async () => { try { await window.beam.installUpdate(); } catch { renderUpdate(await window.beam.updateStatus()); } });
   $('#device-form').addEventListener('submit', async e => {
     e.preventDefault();
     const name = e.target.elements['device.name'].value.trim();
@@ -856,8 +857,8 @@ function renderUpdate(u) {
   $('#update-pill').hidden = u.status !== 'ready';
   if (u.restarting) {
     $('#updating-text').textContent = `Installing version ${u.latest} (verified with the BEAM signature).`;
-    $('#updating').hidden = false;
   }
+  $('#updating').hidden = !u.restarting;
 }
 
 // ---------- Boot ----------
@@ -902,7 +903,7 @@ async function boot() {
   tick();
   setInterval(tick, 2000);
   // Own fast loop, so the 'Updating' notice shows before the app closes for an update.
-  setInterval(async () => { const u = await window.beam.updateStatus(); if (u.restarting) renderUpdate(u); }, 700);
+  setInterval(async () => { const u = await window.beam.updateStatus(); if (u.restarting || !$('#updating').hidden) renderUpdate(u); }, 700);
 }
 
 boot();

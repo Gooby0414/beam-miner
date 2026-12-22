@@ -10,11 +10,9 @@
 //   - each dmg holds exactly the verified zip's app, plus the Applications link and Finder layout files.
 // Usage: node scripts/verify-mac-build.js <folder with the mac zips and dmgs>   (exits 1 on any difference)
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const asar = require('@electron/asar');
 const { readZip } = require('./lib/zipread');
 const { readDmg } = require('./lib/dmgread');
 const { strictPlist } = require('./lib/strictplist');
@@ -26,17 +24,22 @@ const APP = `${pkg.build.productName}.app`;
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 
 // --- official Electron, pinned by the checksums shipped in the electron package (from package-lock) ---
+/** Electron's own zip, downloaded once. It gets its final name only when complete, so an interrupted download is retried. */
+function cachedElectron(name) {
+  const want = require('electron/checksums.json')[name], file = path.join(root, 'runtime', 'electron-cache', name);
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    execFileSync('curl', ['-fsSL', '-o', `${file}.part`, `https://github.com/electron/electron/releases/download/v${ELECTRON}/${name}`], { stdio: 'inherit' });
+    fs.renameSync(`${file}.part`, file);
+  }
+  if (!want || hash(fs.readFileSync(file)) !== want) throw new Error(`${file} does not match Electron's published checksum. If the download was cut off, delete it and try again.`);
+  return file;
+}
 const officialCache = new Map();
 function official(arch) {
   if (officialCache.has(arch)) return officialCache.get(arch);
   const name = `electron-v${ELECTRON}-darwin-${arch}.zip`;
-  const want = require('electron/checksums.json')[name];
-  const file = path.join(root, 'runtime', 'electron-cache', name);
-  if (!fs.existsSync(file)) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    execFileSync('curl', ['-fsSL', '-o', file, `https://github.com/electron/electron/releases/download/v${ELECTRON}/${name}`], { stdio: 'inherit' });
-  }
-  if (!want || hash(fs.readFileSync(file)) !== want) throw new Error(`${name} does not match Electron's published checksum`);
+  const file = cachedElectron(name);
   const app = new Map(), top = new Map();
   for (const [k, v] of readZip(file)) {
     if (!k.startsWith('Electron.app')) { top.set(k, v); continue; }
@@ -190,34 +193,81 @@ const canon = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !A
 
 // --- app.asar: every file is this checkout ---
 const TEXT = /\.(js|cjs|mjs|json|html|css|md|txt|map|ts|yml|svg)$/i;
-function verifyAsar(buf, problems) {
-  const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'beam-verify-')), 'app.asar');
-  fs.writeFileSync(tmp, buf);
-  try {
-    for (const name of asar.listPackage(tmp, { isPack: false })) {
-      const rel = name.replace(/^[\\/]/, '');
-      const st = asar.statFile(tmp, rel);
-      if (st.files) continue;
-      if (st.link || st.unpacked) { problems.push(`app.asar: ${rel} is a ${st.link ? 'symlink' : 'unpacked file'}`); continue; }
-      const local = path.join(root, rel);
-      if (!fs.existsSync(local)) { problems.push(`app.asar: ${rel} is not in this checkout`); continue; }
-      const got = asar.extractFile(tmp, rel), want = fs.readFileSync(local);
-      // electron-builder drops a few build-only fields from every package.json; everything that is there must be the same
-      // (Electron reads more than the obvious ones, such as v8Flags and productName).
-      if (path.basename(rel) === 'package.json') {
-        const g = JSON.parse(got), w = JSON.parse(want);
-        for (const k of ['scripts', 'devDependencies', 'build', 'keywords']) if (!(k in g)) delete w[k];
-        if (canon(g) !== canon(w)) problems.push(`app.asar: ${rel} differs from this checkout`);
-        continue;
-      }
-      // Windows git may check text out with CRLF; the Mac runner has LF. Line endings alone don't count, in text files only.
-      const lf = b => Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
-      if (!got.equals(want) && !(TEXT.test(rel) && lf(got).equals(lf(want)))) problems.push(`app.asar: ${rel} differs from this checkout`);
+const ASAR_BLOCK = 4 * 1024 * 1024;
+
+/**
+ * The archive's own index, walked entry by entry: each one is exactly a folder or a file, read at its own offset. No path
+ * lookups (@electron/asar's follow links and ".."), so nothing can be shown here as one file and run as another.
+ */
+function readAsar(buf, problems) {
+  const bad = why => problems.push(`app.asar: ${why}`), files = new Map();
+  const size = buf.readUInt32LE(4), len = buf.readUInt32LE(12), base = 8 + size, text = buf.toString('utf8', 16, 16 + len);
+  if (buf.readUInt32LE(0) !== 4 || buf.readUInt32LE(8) !== size - 4 || size !== 8 + Math.ceil(len / 4) * 4 || base > buf.length) throw new Error('unexpected header');
+  const index = JSON.parse(text);
+  if (JSON.stringify(index) !== text) throw new Error('unusual index (such as a name listed twice)');
+  let end = 0;
+  (function walk(node, dir) {
+    for (const [name, n] of Object.entries(node.files)) {
+      const rel = dir + name;
+      if (!name || name === '.' || name === '..' || /[\\/\0]/.test(name)) { bad(`unsafe name ${JSON.stringify(rel)}`); continue; }
+      const keys = n && typeof n === 'object' ? Object.keys(n).filter(k => k !== 'executable').sort().join() : '';
+      if (keys === 'files' && !('executable' in n) && n.files && typeof n.files === 'object') { walk(n, `${rel}/`); continue; }
+      if (keys !== 'integrity,offset,size') { bad(`${rel} is not a plain file or folder`); continue; }
+      const at = Number(n.offset);
+      if (String(at) !== n.offset || !Number.isSafeInteger(n.size) || at !== end || base + at + n.size > buf.length) { bad(`${rel} is not where it should be`); continue; }
+      const data = buf.subarray(base + at, base + at + n.size), blocks = [];
+      end = at + n.size;
+      for (let i = 0; i === 0 || i < data.length; i += ASAR_BLOCK) blocks.push(hash(data.subarray(i, i + ASAR_BLOCK)));
+      if (canon(n.integrity) !== canon({ algorithm: 'SHA256', hash: hash(data), blockSize: ASAR_BLOCK, blocks })) bad(`${rel} has the wrong hash in the index`);
+      files.set(rel, data);
     }
-    return hash(asar.getRawHeader(tmp).headerString);
-  } finally {
-    fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
+  })(Object.keys(index).join() === 'files' ? index : { files: {} }, '');
+  if (base + end !== buf.length) bad('data that belongs to no file');
+  return { files, headerHash: hash(text) };
+}
+
+/** What must be in app.asar: the app's files in git, plus the runtime dependencies as installed (type and doc files are left out by the packager). */
+function expectedAsar() {
+  const must = new Set(['package.json', 'LICENSE']), may = new Set();
+  for (const f of execFileSync('git', ['ls-files', '-z', 'src'], { cwd: root, encoding: 'utf8' }).split('\0')) if (f) must.add(f);
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8')).packages;
+  for (const [dir, p] of Object.entries(lock)) {
+    if (!dir || p.dev) continue;
+    if (!fs.existsSync(path.join(root, dir))) { if (p.optional) continue; throw new Error(`${dir} is not installed: run npm ci`); }
+    (function walk(d) {
+      for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) {
+        const f = `${d}/${e.name}`;
+        if (e.isDirectory()) { if (e.name !== 'node_modules') walk(f); } else (/\.(js|cjs|mjs)$|\/package\.json$/.test(f) ? must : may).add(f);
+      }
+    })(dir);
   }
+  return { must, may };
+}
+
+function verifyAsar(buf, problems) {
+  let read;
+  try { read = readAsar(buf, problems); } catch (err) { problems.push(`app.asar: ${err.message}`); return null; }
+  const { must, may } = expectedAsar();
+  for (const rel of must) if (!read.files.has(rel)) problems.push(`app.asar: ${rel} is missing`);
+  for (const [rel, got] of read.files) {
+    const local = path.join(root, rel);
+    if (!(must.has(rel) || may.has(rel)) || !fs.existsSync(local)) { problems.push(`app.asar: ${rel} is not in this checkout`); continue; }
+    const want = fs.readFileSync(local);
+    // electron-builder drops a few build-only fields from every package.json; everything that is there must be the same
+    // (Electron reads more than the obvious ones, such as v8Flags and productName).
+    if (path.basename(rel) === 'package.json') {
+      let g = null;
+      try { g = JSON.parse(got); } catch { /* reported below */ }
+      const w = JSON.parse(want);
+      for (const k of ['scripts', 'devDependencies', 'build', 'keywords']) if (!(k in (g ?? {}))) delete w[k];
+      if (canon(g) !== canon(w)) problems.push(`app.asar: ${rel} differs from this checkout`);
+      continue;
+    }
+    // Windows git may check text out with CRLF; the Mac runner has LF. Line endings alone don't count, in text files only.
+    const lf = b => Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+    if (!got.equals(want) && !(TEXT.test(rel) && lf(got).equals(lf(want)))) problems.push(`app.asar: ${rel} differs from this checkout`);
+  }
+  return read.headerHash;
 }
 
 /**
@@ -312,7 +362,7 @@ function verifyApp(label, files, arch) {
 function appOf(entries) {
   const files = new Map(), rest = new Map();
   for (const [k, v] of entries) {
-    if (k === APP) continue;
+    if (k === APP && v.dir) continue; // the folder itself; a link or file with that name is reported
     if (k.startsWith(`${APP}/`)) files.set(k.slice(APP.length + 1), v); else rest.set(k, v);
   }
   return { files, rest };
@@ -377,4 +427,4 @@ if (require.main === module) {
   if (bad.length) { console.error(`The Mac build does not match official Electron + this checkout:\n  ${bad.slice(0, 40).join('\n  ')}${bad.length > 40 ? `\n  …and ${bad.length - 40} more` : ''}`); process.exit(1); }
   console.log(`Mac build verified (official Electron ${ELECTRON} files, fuses, entitlements, Info.plist, app code, dmgs): ${fs.readdirSync(dir).filter(f => /\.(zip|dmg)$/.test(f)).join(', ')}`);
 }
-module.exports = { verifyFolder, verifyZip, verifyDmg, verifyApp, appOf, verifyAsar, fuseWire, expectedFuses, APP_UPDATE_YML };
+module.exports = { verifyFolder, verifyZip, verifyDmg, verifyApp, appOf, verifyAsar, expectedAsar, cachedElectron, fuseWire, expectedFuses, APP_UPDATE_YML };

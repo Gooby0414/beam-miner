@@ -22,16 +22,20 @@ const { createAdvisor, normalize } = require('./ai');
 const { createEarnings } = require('./earnings');
 const { createMiner, coinFor } = require('./miner');
 const os = require('node:os');
+const { pathToFileURL, fileURLToPath } = require('node:url');
 const crypto = require('node:crypto');
 const VERSION = require('../../package.json').version;
 
 // A packaged app starts only with switches it knows. Chromium's and V8's (remote debugging, JS flags, another profile, no
 // sandbox...) would let another program drive the app; they work with "--", "-" and on Windows "/", so anything unknown is refused.
 const KNOWN_SWITCH = /^(--(beam-smoke|updated|force-run)|-psn_[\d_]+|-Embedding)$/;
-if (app.isPackaged && process.argv.slice(1).some(a => (a.startsWith('-') || (process.platform === 'win32' && a.startsWith('/'))) && !KNOWN_SWITCH.test(a))) process.exit(1);
-// Variables that would make this app's own downloads trust other certificates or go through a proxy are ignored.
+// Chromium trims spaces around each argument first, so a switch with a space in front counts too.
+const isSwitch = a => { const s = a.replace(/^[\s\u0085]+/, ''); return s.startsWith('-') || (process.platform === 'win32' && s.startsWith('/')); };
+if (app.isPackaged && process.argv.slice(1).some(a => isSwitch(a) && !KNOWN_SWITCH.test(a))) process.exit(1);
+// Variables that would make this app's own downloads trust other certificates are ignored. (A proxy set through
+// NODE_USE_ENV_PROXY is already in use by now: it can see which sites are contacted or block them, not read or change anything.)
 if (app.isPackaged) {
-  for (const k of ['NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) delete process.env[k];
+  for (const k of ['NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) delete process.env[k];
   const tls = require('node:tls');
   try { tls.setDefaultCACertificates(tls.getCACertificates('bundled')); } catch { /* not in this Electron: the variables above are gone either way */ }
 }
@@ -46,8 +50,9 @@ const SMOKE_OUT = (() => {
     return dir === tmp || dir.startsWith(tmp + path.sep) ? full : null;
   } catch { return null; }
 })();
+if (app.isPackaged && !SMOKE_OUT && process.argv.includes('--beam-smoke')) process.exit(1); // a test run without a valid output file must not open the real app
 if (SMOKE_OUT) app.setPath('userData', path.join(app.getPath('temp'), `beam-smoke-${process.pid}`));
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock()) process.exit(0); // at once: app.quit() would still run the startup below, which stops the first copy's miners
 
 const dataDir = app.getPath('userData');
 const { createHistory } = require('./history');
@@ -56,10 +61,20 @@ let lastTelemetry = null;
 const { createAccount } = require('./account');
 const { poolWorkers } = require('./workers');
 let account = null, lastPool = null;
+const historyFromFile = path.join(dataDir, 'history-from'); // set when another account signs in on this computer
+const historyFrom = () => { try { return Number(fs.readFileSync(historyFromFile, 'utf8')) || 0; } catch { return 0; } };
 const cleanWorker = w => String(w || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+/** A saved worker name that is this computer's or device's name: 0.6.4 and older copied it. A Mac's name can end in the network's (.local, .lan). */
+function isPersonalWorker(saved, hostname, device) {
+  const s = cleanWorker(saved).toLowerCase(), host = String(hostname).split('.')[0];
+  if (!s) return false;
+  const names = [cleanWorker(hostname), cleanWorker(device), ...['', 'local', 'lan', 'home', 'localdomain'].map(x => cleanWorker(host + x))];
+  return names.some(n => n && n.toLowerCase() === s);
+}
 /** Each PC needs its own worker name, or the pools lump two PCs together. */
 // Never this PC's name: pools show worker names publicly, and hostnames often contain a person's name.
-const ownWorker = () => cleanWorker(settings.mining.worker) || `beam-${String(settings.device.id || '').replace(/-/g, '').slice(0, 6) || 'pc'}`;
+const neutralWorker = () => `beam-${String(settings.device.id || '').replace(/-/g, '').slice(0, 6) || 'pc'}`;
+const ownWorker = () => cleanWorker(settings.mining.worker) || neutralWorker();
 const deviceName = () => settings.device.name || os.hostname();
 const earnings = createEarnings(dataDir, address => require('./miner').coinFor(address));
 const configFile = path.join(dataDir, 'settings.json');
@@ -95,7 +110,8 @@ function safeFolder(p) {
   return p;
 }
 const anyMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
-const stopAll = reason => { autoPlans.cpu = autoPlans.gpu = null; miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
+let stops = 0, restartTimer = null; // stops: how often mining was stopped, so a start still under way notices
+const stopAll = reason => { stops++; clearTimeout(restartTimer); autoPlans.cpu = autoPlans.gpu = null; miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
 let sleepBlock = null;
 let restartingForUpdate = false;
 // Plain-text diagnostics (no payout addresses, no keys; it does name your PCs and their home-network addresses): why the app started, updated or stopped. Lives next to settings.json.
@@ -112,7 +128,15 @@ async function getHardware(force = false) {
 }
 
 function applyLoginItem() {
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.startup.launchOnLogin });
+  if (!app.isPackaged) return;
+  // Portable: the exe you opened, not the copy it unpacked into the temp folder, which is deleted when it closes.
+  const file = process.env.PORTABLE_EXECUTABLE_FILE;
+  app.setLoginItemSettings({ openAtLogin: settings.startup.launchOnLogin, ...(file ? { path: file } : {}) });
+}
+/** At startup: an updated portable exe has a new name, and a login item the settings say is off is removed. One you turned off in Windows stays off. */
+function syncLoginItem() {
+  const on = settings.startup.launchOnLogin;
+  if (app.isPackaged && (on ? process.env.PORTABLE_EXECUTABLE_FILE : app.getLoginItemSettings().openAtLogin)) applyLoginItem();
 }
 
 function lockDownNetwork() {
@@ -134,6 +158,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+      spellcheck: false, // Chromium would download a dictionary from Google for some languages
     },
   });
   win.setMenu(null);
@@ -151,7 +176,7 @@ function createWindow() {
     win.hide();
     showTray(true);
   });
-  win.loadFile(PAGE);
+  win.loadURL(pathToFileURL(PAGE).href); // encodes "%" in the install path, unlike loadFile
   return win;
 }
 
@@ -174,7 +199,11 @@ async function confirmPayout(address, why) {
   try { enc = secrets.get('payout'); } catch (err) { diag(`payout copy unreadable: ${err.message}`); }
   const known = enc ?? account?.status().address ?? settings.mining.address ?? null;
   if (known && (address !== enc)) {
-    const okd = await confirmNative('Change where your mining pays?', `${why}
+    const okd = await confirmNative(address === known ? 'Confirm where your mining pays' : 'Change where your mining pays?', address === known ? `BEAM Miner has no confirmed copy of your payout address on this computer (after an older version, or if the encrypted copy can't be read). Mining waits until you confirm it.
+
+${address}
+
+Only continue if this address is yours.` : `${why}
 
 New address:
 ${address}
@@ -193,7 +222,7 @@ const MAIN_ONLY = new Set(['mining.address', 'mining.running', 'mining.consented
 const PAGE = path.join(__dirname, '..', 'renderer', 'index.html');
 // Compared as file paths, not text: Node and Chromium can spell the same file URL differently (%, accents, drive letter).
 const samePath = p => { const n = path.normalize(p).normalize('NFC'); return process.platform === 'win32' ? n.toLowerCase() : n; };
-const isOurPage = url => { try { return samePath(require('node:url').fileURLToPath(url)) === samePath(PAGE); } catch { return false; } };
+const isOurPage = url => { try { return samePath(fileURLToPath(url)) === samePath(PAGE); } catch { return false; } };
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
     if (!isOurPage(event.senderFrame?.url)) throw new Error('Rejected IPC from untrusted frame');
@@ -215,7 +244,9 @@ handle('config:get', () => settings);
 const SHARED = ['limits.cpuMaxTempC', 'limits.gpuMaxTempC', 'autoswitch.exclude', 'notifications.enabled', 'startup.launchOnLogin'];
 const sharedChanged = keys => { if (keys.some(k => SHARED.includes(k))) account?.touchShared(); };
 function getShared() {
-  return { settings: Object.fromEntries(SHARED.map(k => [k, k.split('.').reduce((o, x) => o?.[x], settings)])), gemini: secrets.get('gemini') };
+  const gemini = secrets.get('gemini');
+  return { settings: Object.fromEntries(SHARED.map(k => [k, k.split('.').reduce((o, x) => o?.[x], settings)])),
+    ...(gemini || !secrets.has('gemini') ? { gemini } : {}) }; // a saved key that can't be read here isn't "no key": say nothing about it
 }
 /**
  * Settings and the Gemini key from another PC in the account: each value is checked like a change made on this PC, and
@@ -244,9 +275,10 @@ function applyShared(shared) {
   }
   if ('gemini' in shared) {
     try {
+      const had = secrets.has('gemini');
       if (typeof shared.gemini === 'string') { if (shared.gemini !== secrets.get('gemini')) secrets.set('gemini', shared.gemini); } // set() validates the key format
-      else if (shared.gemini === null && secrets.has('gemini')) secrets.clear('gemini');
-      done.gemini = typeof shared.gemini === 'string' || shared.gemini === null;
+      else if (shared.gemini === null && had) secrets.clear('gemini');
+      done.gemini = typeof shared.gemini === 'string' || (shared.gemini === null && had);
     } catch (err) { diag(`shared Gemini key not applied: ${err.message}`); }
   }
   return done;
@@ -254,6 +286,14 @@ function applyShared(shared) {
 const skipList = v => String(v ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
 /** True if this skip list would leave the CPU or the GPU with nothing to mine. */
 const skipsAll = v => { const s = new Set(skipList(v)); return [CPU_ALGOS, GPU_ALGOS].some(t => Object.keys(t).every(a => s.has(a.toLowerCase()))); };
+/** Stops now and starts again in 4 s with the settings of that moment. Stop, Start or another restart in between replaces it. */
+function restartSoon(why) {
+  stopAll();
+  restartTimer = setTimeout(() => {
+    const m = settings.mining;
+    startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu }).catch(err => diag(`restart after ${why} failed: ${err.message}`));
+  }, 4000);
+}
 handle('config:set', patch => {
   if (!patch || typeof patch !== 'object' || Object.keys(patch).some(k => MAIN_ONLY.has(k))) throw new Error('That setting changes only through Start or sign-in.');
   if (skipsAll(patch['autoswitch.exclude'])) throw new Error('That would skip every algorithm.');
@@ -262,8 +302,7 @@ handle('config:set', patch => {
   if ('startup.launchOnLogin' in patch) applyLoginItem();
   sharedChanged(Object.keys(patch));
   if ('mining.onBattery' in patch && isMining()) { // XMRig reads it at launch: restart so it applies now
-    const m = settings.mining; stopAll();
-    setTimeout(() => startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu }).catch(err => diag(`restart for battery setting failed: ${err.message}`)), 3000);
+    restartSoon('battery setting');
   }
   return settings;
 });
@@ -375,12 +414,7 @@ handle('ai:apply', id => {
   proposals.delete(id);
   if (p.setting === 'autoswitch.exclude') for (const d of ['cpu', 'gpu']) if (autoPlans[d]) autoPlans[d].nextCheckAt = 0;
   diag(`AI suggestion applied by the user: ${p.setting}`);
-  if (p.setting !== 'autoswitch.exclude' && isMining()) { // restart so the user sees the effect now
-    const m = settings.mining;
-    stopAll();
-    setTimeout(() => startMining({ address: m.address, worker: m.worker, useCpu: m.useCpu, useGpu: m.useGpu })
-      .catch(err => diag(`restart after AI suggestion failed: ${err.message}`)), 4000);
-  }
+  if (p.setting !== 'autoswitch.exclude' && isMining()) restartSoon('AI suggestion'); // so the user sees the effect now
   return settings;
 });
 
@@ -388,28 +422,34 @@ const idle = { running: false, want: false, log: [] };
 handle('miner:status', () => ({ cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plans: plans() }));
 handle('miner:start', async args => {
   const r = await startMining(args);
-  saveRunning(true);
+  if (anyMining()) saveRunning(true);
   return r;
 });
 async function startMining({ address, worker, useCpu, useGpu }) {
+  clearTimeout(restartTimer);
+  const mine = stops, live = () => { if (stops !== mine) throw new Error('Stopped.'); }; // Stop or sign-out while this was still starting
   if (!account?.status().joined) throw new Error('Sign in on the Account page first (once per PC).');
   address = String(address || '').trim();
   if (!coinFor(address)) throw new Error('That is not a valid BTC or XMR receiving address.');
   const savePayout = await confirmPayout(address, 'You pressed Start with a different receiving address.');
+  const wantGpu = Boolean(useGpu); // what's saved: a card that is missing just this once must not turn GPU mining off for good
   if (useGpu && !(await hasNvidia())) useGpu = false; // GPU mining needs an NVIDIA card (never on a Mac)
   if (!useCpu && !useGpu) throw new Error('Pick CPU, GPU, or both.');
-  worker = cleanWorker(worker) || ownWorker();
   await ensureEngines('Start');
   const eng = await engines.status();
   if (eng.state !== 'ready') throw new Error(eng.message ?? 'Install XMRig first.');
   const cuda = useGpu ? await cudaEngine.status() : null;
   if (useGpu && cuda.state !== 'ready') throw new Error(cuda.message ?? 'Install the GPU engine first (Download button above).');
+  live();
   savePayout();
-  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': worker || null, 'mining.useCpu': Boolean(useCpu), 'mining.useGpu': Boolean(useGpu), 'mining.consented': true });
+  settings = config.applyPatch(settings, { 'mining.address': address, 'mining.worker': cleanWorker(worker) || null, 'mining.useCpu': Boolean(useCpu), 'mining.useGpu': wantGpu, 'mining.consented': true });
   config.save(configFile, settings);
+  worker = ownWorker(); // an empty box means the neutral name
   const { hw, recommendedLimits } = await getHardware();
+  live();
   const threads = Math.min(settings.limits.cpuThreads ?? recommendedLimits.cpuThreads, hw.cpu.threads || 1); // never more threads than the CPU has
   const run = (device, extra) => {
+    if (miners[device]?.status().want) miners[device].stop(); // never two on one device
     miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, verify: verifyFor(device, false), ...extra });
     miners[device].start({ address, worker, threads, onBattery: settings.mining.onBattery });
     recordStratum(device);
@@ -417,15 +457,20 @@ async function startMining({ address, worker, useCpu, useGpu }) {
   // Validate the GPU route before starting anything, so a BTC address doesn't leave the CPU half started.
   const btc = coinFor(address) === 'BTC'; // XMR stays on MoneroOcean, which switches algorithms by itself
   const ctx = { address, worker, threads, xmrigExe: eng.exePath, cudaLoader: cuda?.exePath ?? null };
-  if (useGpu && !miners.gpu?.status().want) { if (btc) await startAuto('gpu', ctx); else run('gpu', { cudaLoader: cuda.exePath }); }
-  if (useCpu && !miners.cpu?.status().want) { if (btc) await startAuto('cpu', ctx); else run('cpu', {}); }
+  let failed = null;
+  for (const device of ['gpu', 'cpu']) {
+    if (!(device === 'gpu' ? useGpu : useCpu) || miners[device]?.status().want) continue;
+    try { if (btc) await startAuto(device, ctx, live); else run(device, device === 'gpu' ? { cudaLoader: cuda.exePath } : {}); }
+    catch (err) { live(); failed ??= err; diag(`${device} not started: ${err.message}`); } // the other one can still mine
+  }
+  if (failed && !anyMining()) throw failed;
   return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle, plans: plans() };
 }
 handle('miner:stop', () => { stopAll(); saveRunning(false); return { cpu: miners.cpu?.status() ?? idle, gpu: miners.gpu?.status() ?? idle }; });
 
 function recordStratum(device) {
   const s = miners[device].status();
-  net.record({ method: 'STRATUM', url: `stratum+tcp://${s.pool.url}`, purpose: `Mining pool ${s.pool.name}, ${device.toUpperCase()} (${s.engine} connects directly)`, action: 'allowed' });
+  net.record({ method: 'STRATUM', url: s.pool.tlsUrl ? `stratum+ssl://${s.pool.tlsUrl}` : `stratum+tcp://${s.pool.url}`, purpose: `Mining pool ${s.pool.name}, ${device.toUpperCase()} (${s.engine} connects directly${s.pool.tlsUrl ? `; unencrypted ${s.pool.url} only if that fails` : ''})`, action: 'allowed' });
 }
 
 // ---- Auto-switch (BTC payouts) ----
@@ -461,16 +506,19 @@ async function planDevice(device, current) {
   const srbReady = (await srbEngine.status()).state === 'ready';
   // Measured 2026-12-18: XMRig RandomX on the CPU halves the GPU's yescrypt (SRBMiner needs CPU time to feed the GPU),
   // costing far more than RandomX gains over CPU yescrypt. So RandomX is only an option when the GPU isn't mining.
-  const gpuBusy = device === 'cpu' && settings.mining.useGpu && srbReady;
+  const gpuBusy = device === 'cpu' && Boolean(autoPlans.gpu) && srbReady;
   const skip = excluded(); // algorithms the user (or an applied AI suggestion) took out of the auto-switch
   const algos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady) && !(gpuBusy && a === 'randomx') && !skip.has(a.toLowerCase())));
   const bench = benchmarks[device].all();
   const ranking = rank(status, bench, algos);
-  const fallback = device === 'gpu' ? 'kawpow' : gpuBusy ? 'yescrypt' : 'randomx';
+  // Without usable pay data: the usual one, or else the first one that isn't skipped and can run.
+  const usual = device === 'gpu' ? 'kawpow' : gpuBusy ? 'yescrypt' : 'randomx';
+  const fallback = [usual, ...Object.keys(ALGOS[device])].find(a => !skip.has(a.toLowerCase()) && (a === 'randomx' || a === 'kawpow' || (srbReady && status[a]?.port)));
   const toMeasure = Object.keys(algos).find(a => !bench[a] && Number(status[a].workers) >= 5);
-  const pick = (algo, why, calibrating = false) => ({ algo, port: status[algo]?.port ?? null, srb: ALGOS[device][algo].engine === 'srbminer', why, ranking, calibrating });
+  const pick = (algo, why, calibrating = false) => ({ algo, port: status[algo]?.port ?? (algo === 'kawpow' ? 1325 : null), srb: ALGOS[device][algo].engine === 'srbminer', why, ranking, calibrating });
   if (toMeasure) return pick(toMeasure, `Measuring your ${device.toUpperCase()} on ${toMeasure} for about 5 minutes, so it can be compared with the others.`, true);
   const best = choose(ranking, current);
+  if (!best && !fallback) throw new Error('every algorithm it could use right now is on your skip list');
   if (!best) return pick(fallback, `No usable pay data right now, so mining ${fallback}.`);
   const second = ranking.find(r => r.usable && r.algo !== best.algo);
   const why = best.algo === current && ranking[0].algo !== current
@@ -479,20 +527,24 @@ async function planDevice(device, current) {
   return pick(best.algo, why);
 }
 
-async function startAuto(device, ctx) {
+async function startAuto(device, ctx, live) {
   let plan;
   try { plan = await planDevice(device, null); }
-  catch {
+  catch (err) {
     const algo = device === 'gpu' ? 'kawpow' : 'randomx';
+    if (excluded().has(algo)) { live(); throw new Error(`The ${device.toUpperCase()} has nothing to mine right now (${err.message}), and ${algo} is on your skip list. Try again in a few minutes.`); }
     plan = { algo, port: device === 'gpu' ? 1325 : null, srb: false, why: `Pay data unavailable, so mining ${algo} until the next check.`, ranking: [] };
   }
-  await launchAuto(device, plan, ctx);
+  await launchAuto(device, plan, ctx, live);
 }
 
 /** Re-checks the engine files a launch will use, right before each launch (and each automatic restart). */
 const verifyFor = (device, srb) => () => { if (srb) srbEngine.verifySync(); else { engines.verifySync(); if (device === 'gpu') cudaEngine.verifySync(); } };
-async function launchAuto(device, plan, ctx) {
+/** live(): throws if mining was stopped or started anew since this was asked for. */
+async function launchAuto(device, plan, ctx, live) {
   const srbExePath = plan.srb ? (await srbEngine.status()).exePath : null;
+  live();
+  if (miners[device]?.status().want) miners[device].stop(); // never two on one device
   miners[device] = createMiner({ device, exePath: ctx.xmrigExe, cudaLoader: device === 'gpu' ? ctx.cudaLoader : null, srbExePath,
     workDir: path.join(runtimeDir(), 'mining', `${device}-${plan.algo}`), onEvent: miningChanged, verify: verifyFor(device, plan.srb) });
   // RandomX on the CPU is the classic XMRig route (unMineable): no algo override.
@@ -548,6 +600,7 @@ function accountRecord() {
 
 /** Pay estimate for a PC the pools report but that isn't syncing with this one. */
 async function poolPay(workers) {
+  if (!workers.length) return workers;
   const status = {};
   try { Object.assign(status, await payTable('cpu')); } catch { return workers; }
   return workers.map(w => {
@@ -573,7 +626,10 @@ handle('account:join', async ({ address, password } = {}) => {
   address = String(address || '').trim();
   if (coinFor(address) !== 'BTC') throw new Error('Use the BTC receiving address you mine to (the same one on every PC).');
   const savePayout = await confirmPayout(address, 'Signing in with this address makes it your payout address.');
+  const before = settings.mining.address;
   const s = account.join(address, password);
+  // Another account than before on this computer: it shares only what is recorded from now on, not the last one's history.
+  if (before && before !== address) fs.writeFileSync(historyFromFile, String(Date.now()));
   savePayout();
   settings = config.applyPatch(settings, { 'mining.address': address }); // the account address is the payout address
   config.save(configFile, settings);
@@ -584,7 +640,9 @@ handle('account:join', async ({ address, password } = {}) => {
 handle('account:leave', async () => {
   await stopAll(); // no account, no mining
   settings = config.applyPatch(settings, { 'mining.running': false }); config.save(configFile, settings);
-  account.leave(); lastPool = null; diag('account: signed out on this PC');
+  account.leave(); lastPool = null;
+  secrets.clear('gemini'); // it may belong to someone else than whoever signs in next, and would be shared with their PCs
+  diag('account: signed out on this PC');
   return account.status();
 });
 handle('account:lan', on => { account.setLan(Boolean(on)); diag(`account: linking other PCs on this network ${on ? 'on' : 'off'}`); return account.status(); });
@@ -595,18 +653,24 @@ handle('account:unblock', id => { account.unblock(String(id)); return account.st
 async function autoTick(device) {
   const p = autoPlans[device];
   const m = miners[device]?.status();
-  if (!p || !m?.want) return;
+  if (!p || !m?.want || p.checking) return;
   const hs = m.stats?.hashrate?.[1];
   if (Date.now() < p.nextCheckAt) return;
   // One reading per check (15 min, or the end of a 5-min measurement), so a short slowdown can't drag a benchmark down.
   if (m.stats?.uptime > 150 && hs > 0) benchmarks[device].record(p.algo, hs);
+  // Stop, or Stop then Start, while this check runs: it belongs to the old session (and its payout address), so it changes nothing.
+  const live = () => { if (autoPlans[device] !== p) throw new Error('mining was stopped or restarted meanwhile'); };
+  p.checking = true;
   try {
     const plan = await planDevice(device, p.algo);
-    if (plan.algo === p.algo) { autoPlans[device] = { ...p, ...plan, checkedAt: new Date().toISOString(), nextCheckAt: Date.now() + RECHECK_MS }; return; }
+    live();
+    if (plan.algo === p.algo) { autoPlans[device] = { ...p, ...plan, checking: false, checkedAt: new Date().toISOString(), nextCheckAt: Date.now() + RECHECK_MS }; return; }
     miners[device].stop();
     await new Promise(r => setTimeout(r, 4000)); // let the old miner release the device
-    if (autoPlans[device]) await launchAuto(device, plan, p.ctx); // unless the user pressed Stop meanwhile
+    live();
+    await launchAuto(device, plan, p.ctx, live);
   } catch (err) {
+    p.checking = false;
     p.nextCheckAt = Date.now() + RECHECK_MS;
     diag(`${device} auto check failed: ${err.message}`);
   }
@@ -620,8 +684,10 @@ function miningChanged() {
 
 app.on('second-instance', () => {
   const [w] = BrowserWindow.getAllWindows();
-  if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
+  if (w?.isMinimized()) w.restore();
+  openWindow(); // it may be hidden in the tray
 });
+app.on('activate', () => openWindow()); // Mac: a click on the Dock icon
 
 // Windows: a program started by bare name is never looked up in the current folder first.
 process.env.NoDefaultCurrentDirectoryInExePath = '1';
@@ -633,25 +699,31 @@ app.whenReady().then(() => {
     Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
     if (app.isPackaged) setTimeout(cleanMacUpdate, 10000);
   }
-  settings = config.load(configFile);
+  let badSettings = null;
+  settings = config.load(configFile, copy => { badSettings = copy; diag(`settings.json could not be read, so the defaults are used; the old file is ${path.basename(copy)}`); });
   if (!settings.device.id) { // one-time identity for this PC; used later by multi-device features, never sent anywhere today
     settings.device.id = crypto.randomUUID();
     config.save(configFile, settings);
   }
   // Up to 0.6.4 the worker name defaulted to the computer's name, which pools show publicly: swap that for beam-xxxxxx, once.
-  const nameChecked = path.join(dataDir, 'worker-name-checked');
+  const nameChecked = path.join(dataDir, 'worker-name-checked-2'); // 2: 0.6.6 missed device names and Mac names
   if (!fs.existsSync(nameChecked)) {
-    if (settings.mining.worker && cleanWorker(settings.mining.worker).toLowerCase() === cleanWorker(os.hostname()).toLowerCase()) { settings.mining.worker = null; config.save(configFile, settings); diag('worker name was the computer name: using a neutral one from now on'); }
+    if (isPersonalWorker(settings.mining.worker, os.hostname(), settings.device.name)) { settings.mining.worker = null; config.save(configFile, settings); diag('worker name was the computer or device name: using a neutral one from now on'); }
     fs.writeFileSync(nameChecked, new Date().toISOString());
   }
   secrets = createStore(path.join(dataDir, 'secrets.json'), safeStorage);
   advisor = createAdvisor({ dataDir, getKey: () => secrets.get('gemini') });
-  account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(since), diag, getShared, applyShared });
-  // From before 0.6.1 nothing was shared yet: a PC that already has a Gemini key offers it (and its settings) to the others once.
-  if (account.status().joined && !account.keyAt && secrets.has('gemini')) account.touchShared('key');
-  try { account.start(); } catch (err) { diag(`account: couldn't start device linking (${err.message}); mining is unaffected`); }
+  account = createAccount({ dataDir, secrets, getRecord: accountRecord, readOwnHistory: since => history.read(Math.max(since, historyFrom())), diag, getShared, applyShared });
   lockDownNetwork();
-  createWindow();
+  const win = createWindow();
+  if (process.platform === 'darwin' && !SMOKE_OUT) win.show(); // now: after an update the Keychain may ask before anything else can run
+  if (badSettings) dialog.showMessageBox(win, { type: 'warning', title: 'BEAM Miner', message: 'Your settings file could not be read', detail: `BEAM Miner is using its default settings, so check them (and press Start again if you were mining). The old file was kept:\n${badSettings}` }).catch(() => {});
+  if (settings.engines.folder && !safeFolder(settings.engines.folder)) diag('engines.folder in settings.json is not a plain folder on this computer, so the app data folder is used');
+  try { syncLoginItem(); } catch (err) { diag(`login item: ${err.message}`); }
+  // From before 0.6.1 nothing was shared yet: a PC that already has a Gemini key offers it to the others once.
+  if (account.status().joined && secrets.get('gemini')) account.offerKey();
+  try { account.start(); } catch (err) { diag(`account: couldn't start device linking (${err.message}); mining is unaffected`); }
+  require('electron').powerMonitor.on('resume', () => account?.wake());
   if (SMOKE_OUT) smokeTest(SMOKE_OUT);
   getHardware().catch(() => {}); // warm the cache; UI will show any error itself
   engines = createEngines(runtimeDir());
@@ -707,10 +779,12 @@ app.whenReady().then(() => {
   // Hands-free: a verified update installs even while mining (quick restart; mining.running stays on, so mining resumes).
   const autoCheck = async () => {
     if (!settings.updates.autoCheck || !app.isPackaged || restartingForUpdate) return;
-    if ((await updater.check()).status !== 'ready') return;
+    if ((await updater.check()).status !== 'ready' || updater.needsAdmin()) return; // for all users: the prompt would wait with the app closed
     restartingForUpdate = true;
     diag(`updating to ${updater.status().latest}${anyMining() ? ' (mining resumes after the restart)' : ''}`);
-    setTimeout(() => updater.install(), 5000);
+    setTimeout(() => {
+      try { updater.install(); } catch (err) { restartingForUpdate = false; diag(`update not started: ${err.message}`); } // keep running (and mining)
+    }, 5000);
   };
   // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).
   setTimeout(autoCheck, localFolder ? 3000 : 15000); // restartingForUpdate puts a notice on screen first: a silently vanishing app looks like a crash

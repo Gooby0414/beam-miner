@@ -117,7 +117,7 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     return {
       latest, sums: await text(sumsUrl, 'Update checksums'), sig: await text(sigUrl, 'Update signature'),
       async fetch(file) {
-        const dl = await net.request(exeUrl, { purpose: 'Update download', timeoutMs: 15 * 60 * 1000 });
+        const dl = await net.request(exeUrl, { purpose: 'Update download', stallMs: 120000 });
         if (!dl.ok) throw new Error(`Download failed: HTTP ${dl.status}`);
         return save(Readable.fromWeb(dl.body), file);
       },
@@ -138,16 +138,26 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     };
   }
 
+  const dir = path.join(app.getPath('userData'), 'updates'); // not the shared temp folder
+  /** Deletes old downloads and markers, except these. */
+  function tidy(...keep) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { /* nothing downloaded yet */ }
+    for (const f of names) if (!keep.includes(f)) try { fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch { /* still in use: next time */ }
+  }
+  const hashOf = async file => { const h = crypto.createHash('sha256'); for await (const c of fs.createReadStream(file)) h.update(c); return h.digest('hex'); };
+
   async function check() {
-    if (['checking', 'downloading', 'ready'].includes(state.status)) return state;
+    if (['checking', 'downloading', 'ready'].includes(state.status) || installing) return state;
     set({ status: 'checking', message: localFolder ? 'Checking the local build folder…' : 'Checking GitHub for a new release…' });
     try {
       const rel = localFolder ? await fromFolder() : await fromGitHub();
       if (!rel) { set({ status: 'up-to-date', message: localFolder ? 'No signed builds in the local folder yet.' : 'No releases published yet.' }); return state; }
       const { latest } = rel;
-      if (!isNewer(latest, currentVersion)) { set({ status: 'up-to-date', latest, message: `You have the latest version (${currentVersion}).` }); return state; }
+      if (!isNewer(latest, currentVersion)) { tidy(); set({ status: 'up-to-date', latest, message: `You have the latest version (${currentVersion}).` }); return state; }
       if (kind === 'source') { set({ status: 'available', latest, message: `Version ${latest} is out. You are running from source: use git pull.` }); return state; }
-      if (kind === 'mac' && !macCanReplace()) { set({ status: 'available', latest, message: `Version ${latest} is out. Move BEAM Miner into Applications (or run the install command again) so it can update itself.` }); return state; }
+      if (kind === 'mac' && !macCanReplace()) { set({ status: 'available', latest, message: /^\/Applications\//.test(macBundle()) ? `Version ${latest} is out. Another account on this Mac installed BEAM Miner, so only that account can update it.`
+        : `Version ${latest} is out. Move BEAM Miner into Applications (or run the install command again) so it can update itself.` }); return state; }
 
       if (!verifySignature(rel.sums, rel.sig)) throw new Error('The update signature is invalid. The update was refused.');
       if (signedVersion(rel.sums) !== latest) throw new Error(`The signed checksums are not for version ${latest}. The update was refused.`);
@@ -156,27 +166,52 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       if (!expected) throw new Error(`${exe} is not in the signed checksum list.`);
 
       set({ status: 'downloading', latest, message: `Getting ${latest}…` });
-      const dir = path.join(app.getPath('userData'), 'updates'); // not the shared temp folder
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const file = path.join(dir, exe);
-      // Old downloads and markers for other versions go; a failed Mac swap waits a day before trying again.
-      for (const f of fs.readdirSync(dir)) if (f !== exe && f !== `${exe}.failed`) try { fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch { /* still in use: next time */ }
+      let file = path.join(dir, exe);
+      // An install that was tried and still left this version here waits a day before trying again, so it can't loop.
+      tidy(exe, `${exe}.failed`);
       const failed = `${file}.failed`;
-      if (kind !== 'mac' || (fs.existsSync(failed) && Date.now() - fs.statSync(failed).mtimeMs > 86400000)) fs.rmSync(failed, { force: true });
-      if (fs.existsSync(failed)) { set({ status: 'available', latest, message: `Version ${latest} could not be installed automatically. Run the install command again to update.` }); return state; }
-      if (await rel.fetch(file) !== expected) {
+      if (fs.existsSync(failed) && Date.now() - fs.statSync(failed).mtimeMs > 86400000) fs.rmSync(failed, { force: true });
+      if (fs.existsSync(failed)) { set({ status: 'available', latest, message: `Version ${latest} could not be installed automatically. ${kind === 'mac' ? 'Run the install command again' : `Download it from github.com/${REPO}/releases`} to update.` }); return state; }
+      // Portable: the new version may already sit beside this old one (you opened the old file again).
+      const beside = kind === 'portable' ? path.join(process.env.PORTABLE_EXECUTABLE_DIR, exe) : null;
+      if (beside && fs.existsSync(beside) && await hashOf(beside) === expected) file = beside;
+      else if (await rel.fetch(file) !== expected) {
         fs.rmSync(file, { force: true });
         throw new Error('The update file does not match the signed checksum. It was deleted.');
       }
       readyFile = file; readyHash = expected;
-      set({ status: 'ready', latest, message: `Version ${latest} is verified. It installs when you close BEAM Miner, or restart now.` });
+      set({ status: 'ready', latest, message: `Version ${latest} is verified. ${kind === 'portable' ? 'Press "Restart and update" to switch to it.' : needsAdmin() ? 'Press "Restart and update" to install it (Windows asks for administrator permission, because it was installed for all users).' : 'It installs when you close BEAM Miner, or restart now.'}` });
     } catch (err) {
       set({ status: 'error', message: err.message });
     }
     return state;
   }
 
+  /** Installed for all users: its folder can't be written without administrator rights, so no update may start by itself. */
+  // shortcut: goes by the folder; an all-users install in a folder anyone can write to still shows Windows' prompt unasked
+  const needsAdmin = () => {
+    if (kind !== 'setup') return false;
+    const probe = path.join(path.dirname(process.execPath), `.beam-${process.pid}`);
+    try { fs.writeFileSync(probe, ''); fs.rmSync(probe); return false; } catch { return true; }
+  };
+
+  /** Starts the install. False (with the reason in status) if it couldn't: the app then just keeps running. */
   function launchInstaller(relaunch) {
+    try { return runInstaller(relaunch); } catch (err) {
+      installing = false; readyFile = null;
+      set({ status: 'error', message: `The update couldn't start: ${err.message}` });
+      return false;
+    }
+  }
+  function start(file, args) {
+    const child = spawn(file, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    if (!child.pid) throw new Error(`${path.basename(file)} did not start (antivirus may have blocked it).`);
+    child.unref();
+  }
+
+  function runInstaller(relaunch) {
     if (installing || state.status !== 'ready' || !readyFile) return false;
     // Check the file again right before running it: it may have been changed on disk since it was verified.
     let now = null;
@@ -194,28 +229,32 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
         // renames). That copy is hashed and unpacked, so nothing outside the folder can change it in between. The hash, from the
         // signed list, is what proves it's ours; codesign only catches a damaged unpack (any ad-hoc signed app would pass it).
         // The old app is kept as "<app>.old-<pid>" until the new one has started once (main.js removes it then).
+        // ok=2: the app was opened again meanwhile, so it stays as it is and the next close installs the update.
+        'busy() { /bin/ps -axwwo comm= | /usr/bin/grep -qxF "$1/Contents/MacOS/BEAM Miner"; }',
         'umask 077; ok=0; t="$(/usr/bin/dirname "$3")/.beam-update-$$"; old="$3.old-$$"; /bin/rm -rf "$t"',
-        '/bin/mkdir "$t" && /bin/cp "$2" "$t/app.zip" && [ "$(/usr/bin/shasum -a 256 "$t/app.zip" | /usr/bin/cut -d" " -f1)" = "$5" ] && /usr/bin/ditto -x -k "$t/app.zip" "$t/x" && [ -d "$t/x/BEAM Miner.app" ] && /usr/bin/codesign --verify --deep --strict "$t/x/BEAM Miner.app" 2>/dev/null && /bin/mv "$3" "$old" && { /bin/mv "$t/x/BEAM Miner.app" "$3" && ok=1 || { /bin/rm -rf "$3"; /bin/mv "$old" "$3"; }; }',
-        'if [ $ok = 1 ]; then /bin/rm -f "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; else /usr/bin/touch "$2.failed"; fi',
+        '/bin/mkdir "$t" && umask 022 && /bin/cp "$2" "$t/app.zip" && [ "$(/usr/bin/shasum -a 256 "$t/app.zip" | /usr/bin/cut -d" " -f1)" = "$5" ] && /usr/bin/ditto -x -k "$t/app.zip" "$t/x" && [ -d "$t/x/BEAM Miner.app" ] && /usr/bin/codesign --verify --deep --strict "$t/x/BEAM Miner.app" 2>/dev/null && { ! busy "$3" || { ok=2; false; }; } && /bin/mv "$3" "$old" && { /bin/mv "$t/x/BEAM Miner.app" "$3" && ok=1 || { /bin/rm -rf "$3"; /bin/mv "$old" "$3"; }; }',
+        'if [ $ok = 1 ]; then /bin/rm -f "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; elif [ $ok = 0 ]; then /usr/bin/touch "$2.failed"; fi',
         '/bin/rm -rf "$t"',
         '[ "$4" = 1 ] && /usr/bin/open "$3"',
         'exit 0',
       ].join('\n');
-      spawn('/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0', readyHash], { detached: true, stdio: 'ignore' }).unref();
+      start('/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0', readyHash]);
       setTimeout(() => { installing = false; }, 310000).unref(); // the script gave up waiting: closing the app later tries again
     } else if (kind === 'setup') {
       // electron-builder NSIS flags: silent in-place update; --force-run starts the app again afterwards.
       // Run from a new folder with an unpredictable name, checked again there, so the file can't be swapped by path in between.
+      if (!relaunch && needsAdmin()) { installing = false; return false; }
+      fs.writeFileSync(`${readyFile}.failed`, ''); // the new version removes it; still here next time = it didn't install
       const exe = path.join(fs.mkdtempSync(path.join(path.dirname(readyFile), 'run-')), path.basename(readyFile));
       fs.copyFileSync(readyFile, exe);
-      if (crypto.createHash('sha256').update(fs.readFileSync(exe)).digest('hex') !== readyHash) { fs.rmSync(path.dirname(exe), { recursive: true, force: true }); installing = false; return false; }
-      spawn(exe, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])], { detached: true, stdio: 'ignore' }).unref();
+      if (crypto.createHash('sha256').update(fs.readFileSync(exe)).digest('hex') !== readyHash) { fs.rmSync(path.dirname(exe), { recursive: true, force: true }); throw new Error('the file changed while it was copied.'); }
+      start(exe, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])]);
     } else if (relaunch) {
       // ponytail: the old portable exe is left next to the new one for the user to delete; self-replacing a running exe needs a helper process.
       const target = path.join(process.env.PORTABLE_EXECUTABLE_DIR, path.basename(readyFile));
-      fs.copyFileSync(readyFile, target);
-      if (crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== readyHash) { fs.rmSync(target, { force: true }); installing = false; return false; }
-      spawn(target, [], { detached: true, stdio: 'ignore' }).unref();
+      if (target !== readyFile) fs.copyFileSync(readyFile, target);
+      if (crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== readyHash) { fs.rmSync(target, { force: true }); throw new Error('the file changed while it was copied.'); }
+      start(target, []);
     } else {
       installing = false; // portable builds only update on an explicit restart
       return false;
@@ -234,7 +273,9 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     check,
     status: () => state,
     /** "Restart and update" button. */
-    install() { if (!launchInstaller(true)) throw new Error('No verified update is ready.'); app.quit(); },
+    install() { if (!launchInstaller(true)) throw new Error(state.status === 'error' ? state.message : 'No verified update is ready.'); app.quit(); },
+    /** True if only the user can start this install (Windows will ask for an administrator). */
+    needsAdmin,
     /** Called as the app quits: a verified update installs silently, so the next launch is the new version. */
     installOnQuit: () => launchInstaller(false),
   };

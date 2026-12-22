@@ -22,6 +22,7 @@
       <h2>Updating BEAM Miner</h2>
       <p id="updating-text">A new verified version is installing.</p>
       <p class="muted small">It closes now and reopens by itself in about 20 seconds. You don't need to do anything. Please don't open it again until it reappears.</p>
+      <p class="muted small mac-only">If macOS then asks to use "BEAM Miner Safe Storage", enter your Mac password and choose Always Allow. Mining resumes after that.</p>
     </div>
   </div>
   <main>
@@ -100,12 +101,12 @@
         <div class="grid g3">
           <div class="card stat"><div class="label">Developer mining fee</div><div class="value ok-v">0%</div><div class="sub">No BEAM wallet exists in the code</div></div>
           <div class="card stat"><div class="label">Telemetry</div><div class="value ok-v">None</div><div class="sub">There is no telemetry code to turn on</div></div>
-          <div class="card stat"><div class="label">Remote access</div><div class="value ok-v">None</div><div class="sub">No listening ports, no remote commands</div></div>
+          <div class="card stat"><div class="label">Remote access</div><div class="value ok-v">None</div><div class="sub">No remote commands. While "Link my other PCs" is on, this PC listens for them on your home network</div></div>
         </div>
         <div class="card">
-          <div class="row-between"><h3>Network activity this session</h3><span class="muted small">Every connection the app makes or tries to make is listed here. Only allowlisted HTTPS hosts are permitted.</span></div>
+          <div class="row-between"><h3>Network activity this session</h3><span class="muted small">Every internet connection the app makes or tries to make is listed here. Only allowlisted HTTPS hosts are permitted. Syncing with your other PCs stays on your home network and isn't listed. The mining engines connect to the pool themselves, and to their developers' servers for the fee below.</span></div>
           <table class="table" id="net-table"><thead><tr><th>Time</th><th>Purpose</th><th>Address</th><th>Result</th></tr></thead><tbody></tbody></table>
-          <p class="muted small" id="net-empty">No connections yet this session. The only one this build makes is the update check, if enabled.</p>
+          <p class="muted small" id="net-empty">No connections yet this session.</p>
         </div>
         <div class="grid g2">
           <div class="card">
@@ -118,13 +119,14 @@
             <table class="table"><thead><tr><th>Component</th><th>Fee</th><th>Goes to</th></tr></thead><tbody>
               <tr><td>BEAM Miner</td><td>0%</td><td>Nobody</td></tr>
               <tr><td>XMRig official binaries</td><td>1% minimum</td><td>XMRig developers (built into their release)</td></tr>
+              <tr><td>SRBMiner-MULTI (GPU auto-switch)</td><td>0.85% to 1%</td><td>SRBMiner developers (built into their release)</td></tr>
               <tr><td>Mining pools</td><td>Pool-specific</td><td>Shown on the Mining page before you start</td></tr>
             </tbody></table>
           </div>
         </div>
         <div class="card">
           <h3>Verify this release</h3>
-          <p class="muted">Source code, SHA-256 checksums and the build workflow will be published on GitHub. See <code>docs/TRANSPARENCY.md</code> for what is implemented today and what is still planned. Release signing is not set up yet.</p>
+          <p class="muted">Source code, SHA-256 checksums and the Mac build workflow are public at github.com/Gooby0414/beam-miner. Each release's checksum list is signed with BEAM's offline key, and the app checks that signature before it installs an update. <code>docs/TRANSPARENCY.md</code> lists what is implemented and what is still planned.</p>
         </div>
       </section>
 
@@ -158,7 +160,6 @@
             <p class="muted small">Opening the app never starts mining by itself.</p>
             <label class="toggle"><input type="checkbox" data-setting="privacy.aiShareMiningData"><span>Let BEAM Intelligence read my mining stats (hashrates, auto-switch tables, earnings and hardware, for this PC and your linked ones; never your address, key or PC names)</span></label>
             <p class="muted small">Settings on this page (except CPU threads, this PC's name and automatic updates) are the same on every PC in your account. A change reaches your other PCs the next time they're on the same home network as this one.</p>
-            <label class="toggle"><input type="checkbox" data-setting="notifications.enabled"><span>Notifications</span></label>
             <label class="toggle disabled"><input type="checkbox" disabled><span>Telemetry: not available, BEAM Miner has none</span></label>
           </div>
           <div class="card">
@@ -280,7 +281,7 @@
           <form id="acct-form" class="form" autocomplete="off">
             <label>BTC receiving address <input type="text" name="address" spellcheck="false" required></label>
             <label>Password (14+ characters) <input type="password" name="password" minlength="14" required autocomplete="new-password"><span class="hint">A few random words plus a number works well. Don't reuse your Robinhood or email password.</span></label>
-            <label>Password again <input type="password" name="confirm" minlength="12" required autocomplete="new-password"></label>
+            <label>Password again <input type="password" name="confirm" minlength="14" required autocomplete="new-password"></label>
             <div class="form-actions"><button class="btn primary" type="submit">Sign in on this PC</button><span class="small" id="acct-msg" role="status"></span></div>
           </form>
           <ul class="muted small acct-facts">
@@ -297,6 +298,7 @@
             <p class="muted small" id="acct-who"></p>
             <p class="small warn-v" id="acct-warn" hidden></p>
             <table class="plan-table"><thead><tr><th>PC</th><th>Seen through</th><th>CPU</th><th>GPU</th><th>Pays</th><th>Last seen</th><th></th></tr></thead><tbody id="acct-pcs"></tbody></table>
+            <p class="muted small" id="acct-alone" hidden>Another PC not showing up? It must be on the same network and signed in with exactly the same address and password. A mistyped password can't be detected: sign out there and sign in again.</p>
             <p class="muted small" id="acct-pool-note"></p>
             <div class="form-actions"><button class="btn" id="acct-leave">Sign out on this PC</button></div>
           </div>
@@ -345,7 +347,7 @@
             <button class="btn" data-q="When will I get my first payout, and how could I get there sooner?">When do I get paid?</button>
           </div>
           <div class="ai-log" id="ai-log"></div>
-          <form id="ai-form" class="ai-form"><input type="text" name="q" maxlength="2000" autocomplete="off" spellcheck="true" placeholder="Ask about your mining…"><button class="btn primary" type="submit">Ask</button></form>
+          <form id="ai-form" class="ai-form"><input type="text" name="q" maxlength="2000" autocomplete="off" placeholder="Ask about your mining…"><button class="btn primary" type="submit">Ask</button></form>
           <p class="sub">Uses your own Gemini key, straight from this PC to Google. It can't run commands, start or stop mining, or move money. Suggestions come with an Apply button and nothing changes until you click it.</p>
         </div>
       </section>
