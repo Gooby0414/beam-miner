@@ -625,7 +625,8 @@ test('engines: reinstalling clears planted files, and a wrong download installs 
 });
 
 test('Windows folder is asked from Windows, and admin scripts use no user-controlled variable', { skip: process.platform !== 'win32' }, () => {
-  const out = require('node:child_process').execFileSync(process.execPath, ['-p', "require('./src/main/sysdir').POWERSHELL"], { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, SystemRoot: 'C:\\evil', windir: 'C:\\evil' } });
+  // The variables are faked inside the child: on Windows Server, Node itself can't start with a wrong SystemRoot.
+  const out = require('node:child_process').execFileSync(process.execPath, ['-p', "process.env.SystemRoot = process.env.windir = 'C:\\\\evil'; require('./src/main/sysdir').POWERSHELL"], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
   assert.match(out, /^[A-Z]:\\Windows\\System32\\WindowsPowerShell/i);
   const s = require('../src/main/engines').hugePagesScript('S-1-5-21-1');
   assert.ok(!/\$env:(windir|SystemRoot|TEMP)/i.test(s));
