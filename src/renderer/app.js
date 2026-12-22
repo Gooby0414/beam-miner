@@ -222,7 +222,7 @@ const ipcMsg = err => err.message.replace(/^Error invoking remote method '[^']+'
 async function renderEngine() {
   const e = await window.beam.engineStatus();
   kv($('#engine-kv'), [['Engine', `${e.name} ${e.version}`], ['License', e.license], ['Fee', e.fee],
-    ['Status', { ready: 'Installed and verified', 'not-installed': 'Not installed', blocked: 'Blocked by antivirus', removed: 'Removed by antivirus', tampered: 'Changed since install', outdated: 'Re-checking its files (one time)' }[e.state] ?? e.state],
+    ['Status', { ready: 'Installed and verified', 'not-installed': 'Not installed', blocked: 'Blocked by antivirus', removed: 'Removed by antivirus', tampered: 'Changed since install' }[e.state] ?? e.state],
     ['Folder', e.dir]]);
   if (e.cuda) $('#engine-kv').append(el('dt', { text: 'GPU engine' }), el('dd', { text: `${e.cuda.name} ${e.cuda.version}: ${e.cuda.state === 'ready' ? 'installed and verified' : e.cuda.state}` }));
   if (e.srb) $('#engine-kv').append(el('dt', { text: 'GPU auto-switch engine' }), el('dd', { text: `${e.srb.name} ${e.srb.version} (closed source, ${e.srb.fee}): ${e.srb.state === 'ready' ? 'installed and verified' : e.srb.state}` }));
@@ -383,7 +383,7 @@ async function renderAccount() {
   for (const p of a.peers) {
     const n = p.online ? p.record?.now : null;
     const rm = el('button', { class: 'btn', text: 'Remove' });
-    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here and it's ignored from now on. It can be let back in under Removed PCs.\n\nIf someone else knows your account password, also sign in again with a new password on each of your PCs: removing only stops this PC ID.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
+    rm.addEventListener('click', async () => { if (confirm(`Remove "${p.name}" from your account on this PC? Its synced history is deleted here. It can be let back in under Removed PCs.\n\nRemoving only hides it on this PC. If it was lost, stolen or hacked, it still knows your account password and can come back as a new PC: sign in again with a NEW password on every PC you keep.`)) { await window.beam.accountBlock(p.id); renderAccount(); } });
     rows.push(el('tr', {}, el('td', {}, el('span', { class: `dot${p.online ? ' on' : ''}` }), p.name), el('td', { text: 'Home network (encrypted)' }),
       el('td', { text: n ? dev(n.cpu) : 'offline' }), el('td', { text: n ? dev(n.gpu) : 'offline' }), el('td', { text: n ? pays(n.cpu, n.gpu) : '—' }),
       el('td', { text: p.online ? 'now' : ago(p.seen) }), el('td', {}, rm)));
@@ -781,7 +781,8 @@ async function renderNetwork() {
 // ---------- Device ----------
 async function renderDevice() {
   const d = await window.beam.deviceInfo();
-  $('#device-form').elements['device.name'].value = d.name;
+  const name = $('#device-form').elements['device.name'];
+  name.value = d.name ?? ''; name.placeholder = d.hostname; // the computer's name is only a hint: saving the empty box must not store it
   kv($('#device-kv'), [['Computer name', d.hostname], ['Device ID', d.id], ['Mode', 'Standalone (no account, nothing synced)']]);
 }
 

@@ -47,8 +47,15 @@ function parseUnmineable(d) {
   return out;
 }
 
-/** All workers for a BTC address, merged per worker + device. Pools that fail are skipped (listed in errors). */
-async function poolWorkers(address) {
+const MAX_WORKERS = 24;
+/** At most 24 workers: your own PCs' names first, then the fastest (anyone can mine to an address under made-up names). */
+function topWorkers(list, known = []) {
+  const mine = new Set(known.map(k => String(k).toLowerCase()));
+  return [...list].sort((a, b) => mine.has(b.worker.toLowerCase()) - mine.has(a.worker.toLowerCase()) || b.hs - a.hs).slice(0, MAX_WORKERS);
+}
+
+/** All workers for a BTC address, merged per worker + device. Pools that fail are skipped (listed in errors). known: names of your own PCs. */
+async function poolWorkers(address, known = []) {
   const errors = [];
   const [z, u] = await Promise.all([
     json(`https://zpool.ca/api/walletEx?address=${address}`, 'zpool: which of your PCs are mining (per worker)').then(parseZpool).catch(e => { errors.push(`zpool: ${e.message}`); return []; }),
@@ -62,7 +69,7 @@ async function poolWorkers(address) {
     const k = `${w.worker}|${w.device}`;
     if (!merged[k] || w.hs > merged[k].hs) merged[k] = w;
   }
-  return { workers: Object.values(merged), errors, at: Date.now() };
+  return { workers: topWorkers(Object.values(merged), known), errors, at: Date.now() };
 }
 
-module.exports = { poolWorkers, parseZpool, parseUnmineable, splitWorker };
+module.exports = { poolWorkers, topWorkers, parseZpool, parseUnmineable, splitWorker };

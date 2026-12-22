@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SHA-256 of every file Windows or macOS could load or run in each engine's official archive (the archives themselves are
+// pinned in engines.js). Built into the app, so no file on disk can declare a planted DLL to be part of an engine.
+module.exports = {
+  'win32-x64': {
+    'xmrig-6.27.0/benchmark_10M.cmd': '235a64e3520b1c2c27763122b303f78aee8d7c083dfd9f1eb936cd5174383609',
+    'xmrig-6.27.0/benchmark_1M.cmd': 'd7747e7a3c782009f4ceb6e9c106115876386853929563b509da5258e3968d15',
+    'xmrig-6.27.0/pool_mine_example.cmd': 'e73491065d86b1ad69229bb5d2019e08b947e11a2a57adf5c2d9a2b5d8f4acad',
+    'xmrig-6.27.0/rtm_ghostrider_example.cmd': '810614290bdb14d2ddf10f65f8adc988a8272764f2a9e2c378e52fad162da344',
+    'xmrig-6.27.0/solo_mine_example.cmd': '33497c69c21fa96bbc96f1d7f09608e462f8ab22555364977c0bd35fef27bc29',
+    'xmrig-6.27.0/start.cmd': '8e70ef38fe14a2ee2848df3d6f7e260d1caf8cfc15de694d678b8af151d62333',
+    'xmrig-6.27.0/WinRing0x64.sys': '11bd2c9f9e2397c9a16e0990e4ed2cf0679498fe0fd418a3dfdac60b5c160ee5',
+    'xmrig-6.27.0/xmrig.exe': 'b4cb89df0aaa03aea57a4d91359c6a2ce6034b9ecc0c8d36f381e79d9b2b435c',
+  },
+  'darwin-arm64': {
+    'xmrig-6.27.0/xmrig': '241975a4f46bc6d4b7cf66c646142fcf5774eab0bb1a90f541cccc09d0bbc0ba',
+  },
+  'darwin-x64': {
+    'xmrig-6.27.0/xmrig': 'e6b11ba9880b65746e308a3d5e55e22a6b05859be04de5794c4539ea62e54ee2',
+  },
+  'cuda': {
+    'xmrig-cuda-6.22.1/nvrtc-builtins64_129.dll': '60c0705ef1bcef8de12f442b424e2edc649956611b8d04990ef17abb1df748a2',
+    'xmrig-cuda-6.22.1/nvrtc64_120_0.dll': '69a3b8e00fdf6c64805bd369b037db91f1ac1fb25b3411676b434736df945249',
+    'xmrig-cuda-6.22.1/xmrig-cuda.dll': 'af747282bf8a68dbd5d4b5db4fafbba61d0a418e27d62090844f36d039bef1f0',
+  },
+  'srbminer': {
+    'SRBMiner-Multi-3-9-8/guided-setup.bat': 'cedb250d2b0e9196cacafdae81594decdb15aff2f94bfbcdd754e171930fde40',
+    'SRBMiner-Multi-3-9-8/help.bat': 'e4b3bd7817ec698a4309f677ab8d70710abd113be79ab76f5d717b3cbcb08f71',
+    'SRBMiner-Multi-3-9-8/list-algorithms.bat': 'f7b6ec3153a976d27ab067921093b1ff08c08b5389c3c04c13ebbe659ac731dd',
+    'SRBMiner-Multi-3-9-8/list-gpu-devices.bat': '2db32494dd305bbda0fd83d54b2045e8e6060e9127832dbd949d3ce4a1b26ff4',
+    'SRBMiner-Multi-3-9-8/SRBMiner-MULTI.exe': '6983ab80549bf9ebdd807a91201fa1edfe2acfefc2119e1df5af9b4a0470bb30',
+    'SRBMiner-Multi-3-9-8/start-mining-csd.bat': '5aefea76ee3c66f856e4ba378e44d1a6648c7a2675604fafa747d827393acfe0',
+    'SRBMiner-Multi-3-9-8/start-mining-decred.bat': '31780761442d458c5c54b7c92d4b65b77182258aeafecf7e030ffa0a184c855b',
+    'SRBMiner-Multi-3-9-8/start-mining-dragonx.bat': '16030d12df4149be66430741ad2da56627bfdd8bfc474b4203c183071aacec66',
+    'SRBMiner-Multi-3-9-8/start-mining-epiccash-and-ergo.bat': '2af78884693828d30a7fa82ef85ab2380ded69c9ffc37bb71a21f458730a68b1',
+    'SRBMiner-Multi-3-9-8/start-mining-epiccash-and-monero.bat': '9a1b828723311af2e7a507e9828cfc9a3341d218a579ef55576306255359f20d',
+    'SRBMiner-Multi-3-9-8/start-mining-epiccash-and-xelis.bat': '2a838d6db0e9acc723dabb048c6949f301eebb14089f03769fe48df9cc4ac699',
+    'SRBMiner-Multi-3-9-8/start-mining-ergo-and-decred.bat': 'f3a975b3776b3b14072d61e558fe12be65238e6908abbae9c4381e983dcb61b3',
+    'SRBMiner-Multi-3-9-8/start-mining-ergo-and-qubit.bat': 'b07fa76b3b73011bf6ccbaaed4f4e3934916999f041b1b2cde8d8d3ce470353e',
+    'SRBMiner-Multi-3-9-8/start-mining-ergo.bat': 'ec975ef99d012cc0ea9970faca2dadb6b3a6bd9b9dc751bec4a6a2bf4b2a004e',
+    'SRBMiner-Multi-3-9-8/start-mining-ironfish-and-decred.bat': '87231abfdb44eba6907699d2f588f35be8a9e220efb8d6e4d34efb6794077069',
+    'SRBMiner-Multi-3-9-8/start-mining-ironfish-and-qubit.bat': 'f67730f99df81c36a774108bac38cae941a256ad2e3e36fb076abdd15347e58c',
+    'SRBMiner-Multi-3-9-8/start-mining-ironfish.bat': 'f7311374966482a5492eaef24e375ce875a5b9a62adb87b3361d81a500f7068a',
+    'SRBMiner-Multi-3-9-8/start-mining-monero.bat': 'fc5d536b8ec665886ad24df1222ff48dabda7731ca1068be956c7e799a704a4e',
+    'SRBMiner-Multi-3-9-8/start-mining-neb.bat': 'a5c4498786c90dd5a6eeb22dccc58906aae50a08d3e95cd0ee13494067ee53a5',
+    'SRBMiner-Multi-3-9-8/start-mining-parano1d.bat': '79f685b8074022e0a077f55fdf19976eda824567213af410abdf1291ca9227c3',
+    'SRBMiner-Multi-3-9-8/start-mining-pcoin.bat': 'a64819f88c12fba1adaf12886eb4aab1f64d2c9b6e55ce3dfb12a00a5ab9ce98',
+    'SRBMiner-Multi-3-9-8/start-mining-pearl.bat': '854575c7b0778898c7344b044c8aa6005cf030ff5225588f26bfc93663b724ea',
+    'SRBMiner-Multi-3-9-8/start-mining-quantus.bat': '1c6243289c5869b1acc54888db68a0a748d912cfe25d25082a86a9886af23a64',
+    'SRBMiner-Multi-3-9-8/start-mining-qubit.bat': '01523098e7fe92539707deee689eff46f88cf8d263ed0f63658797f638530637',
+    'SRBMiner-Multi-3-9-8/start-mining-scash.bat': '38c61072122441c9996741778a269a6beb73f4cd8c3cc0d874676ebaa0688ac1',
+    'SRBMiner-Multi-3-9-8/start-mining-xelis.bat': 'faa42060bf8356712bda3589a209e53902081c8abe5eb07c44bc8d38ca14729e',
+    'SRBMiner-Multi-3-9-8/start-mining-zano.bat': 'd9a27e06b0d71be39f2eab9eb5e6bebfa823352fe0b5428c17576537ffc2c9cd',
+    'SRBMiner-Multi-3-9-8/start-mining-zerqavon.bat': '67a8652211df908faa48a8f140a094fd119f7bc64ae2c65bda06bc0999f5ed2c',
+    'SRBMiner-Multi-3-9-8/WinRing0x64.sys': '11bd2c9f9e2397c9a16e0990e4ed2cf0679498fe0fd418a3dfdac60b5c160ee5',
+  },
+};

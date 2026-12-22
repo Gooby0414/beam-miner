@@ -157,10 +157,10 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
 
       set({ status: 'downloading', latest, message: `Getting ${latest}…` });
       const dir = path.join(app.getPath('userData'), 'updates'); // not the shared temp folder
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const file = path.join(dir, exe);
       // Old downloads and markers for other versions go; a failed Mac swap waits a day before trying again.
-      for (const f of fs.readdirSync(dir)) if (f !== exe && f !== `${exe}.failed`) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+      for (const f of fs.readdirSync(dir)) if (f !== exe && f !== `${exe}.failed`) try { fs.rmSync(path.join(dir, f), { recursive: true, force: true }); } catch { /* still in use: next time */ }
       const failed = `${file}.failed`;
       if (kind !== 'mac' || (fs.existsSync(failed) && Date.now() - fs.statSync(failed).mtimeMs > 86400000)) fs.rmSync(failed, { force: true });
       if (fs.existsSync(failed)) { set({ status: 'available', latest, message: `Version ${latest} could not be installed automatically. Run the install command again to update.` }); return state; }
@@ -188,22 +188,28 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
       // Paths and the hash go in as arguments ($1..$5), never pasted into the script text.
       const script = [
         // Wait up to 5 minutes for this app to exit (a reused PID can't keep the script waiting forever).
-        'n=0; while kill -0 "$1" 2>/dev/null; do sleep 0.5; n=$((n+1)); [ $n -gt 600 ] && exit 0; done',
+        'n=0; while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.5; n=$((n+1)); [ $n -gt 600 ] && exit 0; done',
         // Any failure puts the old app back (never leaves the user with no app) and leaves "<zip>.failed", so it isn't retried in a loop.
-        // The zip is hashed again (it sat on disk while the app quit), unpacked next to the app (same disk, so the moves are
-        // atomic renames) and its signature checked before the swap. The old app is kept as "<app>.old-<pid>" until the new
-        // one has started once (main.js removes it then).
-        'ok=0; t="$(dirname "$3")/.beam-update-$$"; old="$3.old-$$"; rm -rf "$t"',
-        '[ "$(/usr/bin/shasum -a 256 "$2" | cut -d" " -f1)" = "$5" ] && /usr/bin/ditto -x -k "$2" "$t" && [ -d "$t/BEAM Miner.app" ] && /usr/bin/codesign --verify --deep --strict "$t/BEAM Miner.app" 2>/dev/null && mv "$3" "$old" && { mv "$t/BEAM Miner.app" "$3" && ok=1 || { rm -rf "$3"; mv "$old" "$3"; }; }',
-        'if [ $ok = 1 ]; then rm -f "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; else touch "$2.failed"; fi',
-        'rm -rf "$t"',
+        // The zip is copied into a new folder only this user can open, next to the app (same disk, so the moves are atomic
+        // renames). That copy is hashed and unpacked, so nothing outside the folder can change it in between. The hash, from the
+        // signed list, is what proves it's ours; codesign only catches a damaged unpack (any ad-hoc signed app would pass it).
+        // The old app is kept as "<app>.old-<pid>" until the new one has started once (main.js removes it then).
+        'umask 077; ok=0; t="$(/usr/bin/dirname "$3")/.beam-update-$$"; old="$3.old-$$"; /bin/rm -rf "$t"',
+        '/bin/mkdir "$t" && /bin/cp "$2" "$t/app.zip" && [ "$(/usr/bin/shasum -a 256 "$t/app.zip" | /usr/bin/cut -d" " -f1)" = "$5" ] && /usr/bin/ditto -x -k "$t/app.zip" "$t/x" && [ -d "$t/x/BEAM Miner.app" ] && /usr/bin/codesign --verify --deep --strict "$t/x/BEAM Miner.app" 2>/dev/null && /bin/mv "$3" "$old" && { /bin/mv "$t/x/BEAM Miner.app" "$3" && ok=1 || { /bin/rm -rf "$3"; /bin/mv "$old" "$3"; }; }',
+        'if [ $ok = 1 ]; then /bin/rm -f "$2"; /usr/bin/xattr -dr com.apple.quarantine "$3" 2>/dev/null; else /usr/bin/touch "$2.failed"; fi',
+        '/bin/rm -rf "$t"',
         '[ "$4" = 1 ] && /usr/bin/open "$3"',
         'exit 0',
       ].join('\n');
       spawn('/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0', readyHash], { detached: true, stdio: 'ignore' }).unref();
+      setTimeout(() => { installing = false; }, 310000).unref(); // the script gave up waiting: closing the app later tries again
     } else if (kind === 'setup') {
       // electron-builder NSIS flags: silent in-place update; --force-run starts the app again afterwards.
-      spawn(readyFile, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])], { detached: true, stdio: 'ignore' }).unref();
+      // Run from a new folder with an unpredictable name, checked again there, so the file can't be swapped by path in between.
+      const exe = path.join(fs.mkdtempSync(path.join(path.dirname(readyFile), 'run-')), path.basename(readyFile));
+      fs.copyFileSync(readyFile, exe);
+      if (crypto.createHash('sha256').update(fs.readFileSync(exe)).digest('hex') !== readyHash) { fs.rmSync(path.dirname(exe), { recursive: true, force: true }); installing = false; return false; }
+      spawn(exe, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])], { detached: true, stdio: 'ignore' }).unref();
     } else if (relaunch) {
       // ponytail: the old portable exe is left next to the new one for the user to delete; self-replacing a running exe needs a helper process.
       const target = path.join(process.env.PORTABLE_EXECUTABLE_DIR, path.basename(readyFile));

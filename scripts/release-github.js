@@ -13,6 +13,12 @@ const tag = `v${version}`;
 const out = path.join(root, 'dist-release');
 const gh = (...a) => execFileSync('gh', a, { cwd: root, encoding: 'utf8' });
 
+// Both platforms are checked against this checkout, so it has to be exactly what's public.
+const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
+if (git('status', '--porcelain', '--untracked-files=no')) throw new Error('Commit your changes first: the release is verified against this checkout.');
+git('fetch', '-q', 'origin', 'main');
+if (git('rev-parse', 'HEAD') !== git('rev-parse', 'origin/main')) throw new Error('Push your commits first.');
+
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out);
 const take = (dir, name) => {

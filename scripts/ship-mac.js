@@ -12,6 +12,7 @@ const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: root, encodi
 const gh = (...args) => sh('gh', args);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const TAG = 'mac-beta';
+const REPORTS = /^(smoke-mac(-arm64)?\.(json|log)|engine-test\.(json|log))$/; // the runner's text reports
 const version = require('../package.json').version;
 
 (async () => {
@@ -50,14 +51,14 @@ const version = require('../package.json').version;
   gh('run', 'download', String(run.databaseId), '-n', 'beam-miner-mac', '-D', out);
   const sub = path.join(out, 'dist'); // the artifact keeps the zips/dmgs under dist/
   if (fs.existsSync(sub)) { for (const f of fs.readdirSync(sub)) fs.renameSync(path.join(sub, f), path.join(out, f)); fs.rmdirSync(sub); }
-  for (const f of fs.readdirSync(out)) if (/^smoke-|^engine-test/.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?')}`); // no terminal escape codes from the runner
+  for (const f of fs.readdirSync(out)) if (REPORTS.test(f)) console.log(`--- ${f}\n${fs.readFileSync(path.join(out, f), 'utf8').slice(0, 2000).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?')}`); // no terminal escape codes from the runner
   // Sign only the files we expect: anything else in the artifact is deleted, never signed or uploaded.
   const expected = ['arm64', 'x64'].flatMap(a => [`BEAM-Miner-${version}-mac-${a}.zip`, `BEAM-Miner-mac-${a}.dmg`]);
   for (const f of expected) if (!fs.existsSync(path.join(out, f))) throw new Error(`Missing ${f} from the build.`);
-  for (const f of fs.readdirSync(out)) if (!expected.includes(f) && !/^(smoke-|engine-test)/.test(f)) { console.log(`ignoring unexpected file ${f}`); fs.rmSync(path.join(out, f), { recursive: true, force: true }); }
+  for (const f of fs.readdirSync(out)) if (!expected.includes(f) && !REPORTS.test(f)) { console.log(`ignoring unexpected file ${f}`); fs.rmSync(path.join(out, f), { recursive: true, force: true }); }
   sh(process.execPath, [path.join('scripts', 'verify-mac-build.js'), out], { stdio: 'inherit' }); // throws if the app code differs from this checkout
   fs.writeFileSync(path.join(out, 'install.sh'), fs.readFileSync(path.join(root, 'scripts', 'install-mac.sh'), 'utf8').replace(/\r\n/g, '\n')); // bash on macOS chokes on Windows line endings
-  for (const f of fs.readdirSync(out)) if (/^(smoke-|engine-test)/.test(f)) fs.renameSync(path.join(out, f), path.join(root, 'runtime', `mac-${f}`));
+  for (const f of fs.readdirSync(out)) if (REPORTS.test(f)) fs.rmSync(path.join(out, f)); // printed above; nothing else from the runner stays on this PC
   sh(process.execPath, [path.join('scripts', 'release.js'), out], { stdio: 'inherit' });
   if (!fs.existsSync(path.join(out, 'SHA256SUMS.txt.sig'))) throw new Error('Not signed: the release key is missing, so Macs would refuse the update.');
 

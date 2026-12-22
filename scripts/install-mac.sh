@@ -40,8 +40,14 @@ if pgrep -xq "BEAM Miner"; then
   for _ in $(seq 1 20); do pgrep -xq "BEAM Miner" || break; sleep 0.5; done
 fi
 
-rm -rf "$DEST/BEAM Miner.app"
-mv "$TMP/x/BEAM Miner.app" "$DEST/"
+# Keep the old copy until the new one is in place, so a failed copy never leaves you without the app.
+OLD="$TMP/old.app"
+[ ! -e "$DEST/BEAM Miner.app" ] || mv "$DEST/BEAM Miner.app" "$OLD"
+if ! mv "$TMP/x/BEAM Miner.app" "$DEST/"; then
+  rm -rf "$DEST/BEAM Miner.app"
+  [ ! -e "$OLD" ] || mv "$OLD" "$DEST/BEAM Miner.app"
+  echo "Could not copy the app to $DEST. Nothing was changed." >&2; exit 1
+fi
 xattr -dr com.apple.quarantine "$DEST/BEAM Miner.app" 2>/dev/null || true
 
 echo "Installed ${NAME%.zip} to $DEST. Opening it..."

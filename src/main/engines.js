@@ -13,6 +13,8 @@ const { pipeline } = require('node:stream/promises');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const net = require('./net');
+const FILES = require('./engine-files');
+const { sys32, POWERSHELL } = require('./sysdir');
 
 // From https://github.com/xmrig/xmrig/releases/download/v6.27.0/SHA256SUMS
 const XMRIG_BUILDS = {
@@ -22,13 +24,14 @@ const XMRIG_BUILDS = {
   'darwin-x64': { file: 'xmrig-6.27.0-macos-x64.tar.gz', sha256: 'fc1bc58d9dbf45132e074c4be5d6ed6ddc4e2db640fa3641778961b3c660cfe7', exe: 'xmrig', exeSha256: 'e6b11ba9880b65746e308a3d5e55e22a6b05859be04de5794c4539ea62e54ee2' },
 };
 function xmrigFor(platform = process.platform, arch = process.arch) {
-  const b = XMRIG_BUILDS[`${platform}-${arch}`] ?? XMRIG_BUILDS['win32-x64'];
+  const build = XMRIG_BUILDS[`${platform}-${arch}`] ? `${platform}-${arch}` : 'win32-x64', b = XMRIG_BUILDS[build];
   return {
     id: 'xmrig', name: 'XMRig', version: '6.27.0', license: 'GPL-3.0',
     fee: '1% minimum donation to the XMRig developers, built into their official binaries',
     url: `https://github.com/xmrig/xmrig/releases/download/v6.27.0/${b.file}`,
     sha256: b.sha256, exeSha256: b.exeSha256,
     exe: path.join('xmrig-6.27.0', b.exe),
+    files: FILES[build],
   };
 }
 const XMRIG = xmrigFor();
@@ -48,6 +51,7 @@ const SRBMINER = {
   sha256: 'b42bc2312d3d1070097e8690087026bebb434feb0258e02abc08938bef5e2aab',
   exe: 'SRBMiner-Multi-3-9-8\\SRBMiner-MULTI.exe',
   exeSha256: '6983ab80549bf9ebdd807a91201fa1edfe2acfefc2119e1df5af9b4a0470bb30',
+  files: FILES.srbminer,
 };
 
 const XMRIG_CUDA = {
@@ -61,6 +65,7 @@ const XMRIG_CUDA = {
   sha256: 'bc7a2fcee616b310c91d07f285a6a9f2d80257b365a339fe2f80bbf3da5567bd',
   exe: path.join('xmrig-cuda-6.22.1', 'xmrig-cuda.dll'),
   exeSha256: 'af747282bf8a68dbd5d4b5db4fafbba61d0a418e27d62090844f36d039bef1f0',
+  files: FILES.cuda,
 };
 
 const sha256File = file => new Promise((resolve, reject) => {
@@ -82,57 +87,65 @@ function runnableFiles(dir, rel = '') {
   return out;
 }
 
+// First line of every script that runs as administrator: the environment comes from the user's account, so tools and modules are
+// looked up only in Windows' own folder (asked from Windows, not from a variable).
+const ELEVATED = "$sys=[Environment]::SystemDirectory; $env:PSModulePath=$sys+'\\WindowsPowerShell\\v1.0\\Modules'; $env:Path=$sys";
+
 function createEngines(baseDir, engine = XMRIG) {
   const dir = path.join(baseDir, 'engines', engine.id, engine.version);
   const exePath = path.join(dir, engine.exe);
-  const pinFile = path.join(dir, 'installed.json'); // hash of xmrig.exe recorded right after verified extraction
+  const pinFile = path.join(dir, 'installed.json'); // marks a finished install; the hashes themselves are built into the app
   let busy = false;
   let blocked = false; // antivirus removed or locked the files during the last install
   const BLOCKED = IS_MAC ? 'Something removed XMRig right after it was installed (most likely antivirus software). Allow the engine folder in it, then install again.' : 'Windows Security blocked XMRig. It flags every crypto miner (often as "Trojan:Win64/...Miner"), including this official, hash-verified build. Allow the engine folder below, then install again.';
+
+  /** First file that isn't from the official archive (names and their hashes, same order), or null. Missing extras are fine: antivirus often removes some. */
+  const strange = (names, hashes) => { const i = names.findIndex((n, k) => engine.files[n.split(path.sep).join('/')] !== hashes[k]); return i < 0 ? null : names[i]; };
 
   async function status() {
     const base = { name: engine.name, version: engine.version, license: engine.license, fee: engine.fee, dir };
     if (!fs.existsSync(pinFile)) return blocked ? { ...base, state: 'blocked', message: BLOCKED } : { ...base, state: 'not-installed' };
     if (!fs.existsSync(exePath)) return { ...base, state: 'removed', message: `${path.basename(exePath)} is gone. Antivirus most likely quarantined it.` };
-    // The expected hash is built into the app (taken from the official archive), not read from a file another program could rewrite.
-    if (await sha256File(exePath) !== engine.exeSha256) return { ...base, state: 'tampered', message: `${path.basename(exePath)} changed since it was verified. Reinstall it.` };
-    let pin = null;
-    try { pin = JSON.parse(fs.readFileSync(pinFile, 'utf8')); } catch { /* unreadable: install again */ }
-    if (!pin?.files) return { ...base, state: 'outdated', message: `Checking ${engine.name}'s files once more (installs from before 0.6.5 didn't record them).` };
+    // Every runnable file must be one from the official archive, by hashes built into the app: a planted DLL can't vouch for itself.
+    try {
+      const names = runnableFiles(dir);
+      const wrong = strange(names, await Promise.all(names.map(n => sha256File(path.join(dir, n)))));
+      if (wrong) return { ...base, state: 'tampered', message: `${wrong} was added or changed since it was verified. Reinstall it.` };
+    } catch (err) { return { ...base, state: 'tampered', message: `Couldn't check ${engine.name}'s files (${err.code ?? err.message}). Reinstall it.` }; }
     return { ...base, state: 'ready', exePath };
   }
 
   async function install() {
     if (busy) throw new Error('Install already running.');
     busy = true;
+    const work = `${dir}.new-${crypto.randomBytes(6).toString('hex')}`; // a fresh folder: nothing left over or planted ends up in the install
     try {
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a quarantined file can stay locked; overwrite below */ }
-      fs.mkdirSync(dir, { recursive: true });
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* reported below */ }
+      if (fs.existsSync(dir)) throw new Error(`Couldn't replace the old ${engine.name} files: something still has them open. Stop mining (or restart the computer) and try again.`);
+      fs.mkdirSync(work, { recursive: true });
       blocked = false;
-      const zip = path.join(dir, IS_MAC ? 'download.tar.gz' : 'download.zip');
+      const zip = path.join(work, IS_MAC ? 'download.tar.gz' : 'download.zip');
       const res = await net.request(engine.url, { purpose: `Download ${engine.name} ${engine.version}`, timeoutMs: 10 * 60 * 1000 });
       if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(zip));
-      if (await sha256File(zip) !== engine.sha256) {
-        fs.rmSync(dir, { recursive: true, force: true });
-        throw new Error('The download does not match XMRig\'s published SHA-256. It was deleted and nothing was installed.');
-      }
+      if (await sha256File(zip) !== engine.sha256) throw new Error(`The download does not match ${engine.name}'s published SHA-256. It was deleted and nothing was installed.`);
       try {
         // Windows 10/11 and macOS both ship bsdtar, which extracts zip and tar.gz files.
-        const tar = IS_MAC ? '/usr/bin/tar' : path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
-        await promisify(execFile)(tar, ['-xf', zip, '-C', dir], { windowsHide: true });
-        if (IS_MAC && fs.existsSync(exePath)) fs.chmodSync(exePath, 0o755);
+        await promisify(execFile)(IS_MAC ? '/usr/bin/tar' : sys32('tar.exe'), ['-xf', zip, '-C', work], { windowsHide: true });
+        if (IS_MAC) fs.chmodSync(path.join(work, engine.exe), 0o755);
         fs.rmSync(zip, { force: true });
         await new Promise(r => setTimeout(r, 1500)); // give real-time antivirus a moment to act, so we report it honestly
       } catch { /* antivirus locked or removed the archive */ }
-      blocked = !fs.existsSync(exePath);
+      blocked = !fs.existsSync(path.join(work, engine.exe));
       if (blocked) return status();
-      // Every runnable file in the verified archive, so a DLL added or changed later is caught before each launch.
-      const files = Object.fromEntries(runnableFiles(dir).map(r => [r.split(path.sep).join('/'), sha256Sync(path.join(dir, r))]));
-      fs.writeFileSync(pinFile, JSON.stringify({ version: engine.version, exeSha256: await sha256File(exePath), files, installedAt: new Date().toISOString() }));
+      fs.writeFileSync(path.join(work, 'installed.json'), JSON.stringify({ version: engine.version, installedAt: new Date().toISOString() }));
+      for (let i = 0; ; i++) { // antivirus may still be scanning a file in it
+        try { fs.renameSync(work, dir); break; } catch (err) { if (i === 10) throw err; await new Promise(r => setTimeout(r, 500)); }
+      }
       return status();
     } finally {
       busy = false;
+      try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* locked by antivirus */ }
     }
   }
 
@@ -141,26 +154,22 @@ function createEngines(baseDir, engine = XMRIG) {
     if (process.platform !== 'win32') return null;
     const folder = path.join(baseDir, 'engines'); // all engines and their future versions
     // PowerShell ends a '...' string at ASCII ' and at the curly quotes U+2018-U+201B, so all of them are doubled.
-    const inner = `Add-MpPreference -ExclusionPath '${folder.replace(/['\u2018-\u201B]/g, q => q + q)}'`;
+    const inner = `${ELEVATED}; Add-MpPreference -ExclusionPath '${folder.replace(/['\u2018-\u201B]/g, q => q + q)}'`;
     const encoded = Buffer.from(inner, 'utf16le').toString('base64');
-    spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    spawn(POWERSHELL, ['-NoProfile', '-Command', `Start-Process '${POWERSHELL}' -Verb RunAs -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
     return folder;
   }
 
-  /**
-   * Right before a launch: the engine still matches the hash built into this app, and every runnable file beside it is one
-   * that came out of the verified archive, unchanged. Throws otherwise.
-   * shortcut: the file list sits in installed.json, which another program running as this user could rewrite along with a DLL;
-   * such a program can already do anything this user can.
-   */
+  /** Right before a launch (and again just after it): every runnable file is one from the official archive. Throws otherwise. */
   function verifySync() {
-    if (!fs.existsSync(exePath) || sha256Sync(exePath) !== engine.exeSha256) throw new Error(`${engine.name} changed since it was verified. Press Start again to reinstall it.`);
-    const files = JSON.parse(fs.readFileSync(pinFile, 'utf8')).files;
-    if (!files) throw new Error(`${engine.name} needs a one-time check. Press Start again.`);
-    for (const r of runnableFiles(dir)) {
-      const k = r.split(path.sep).join('/');
-      if (files[k] !== sha256Sync(path.join(dir, r))) throw new Error(`${engine.name}: ${k} was added or changed after install, so it won't run. Press Start again to reinstall it.`);
-    }
+    let wrong;
+    try {
+      if (!fs.existsSync(exePath)) throw new Error('missing');
+      const names = runnableFiles(dir);
+      wrong = strange(names, names.map(n => sha256Sync(path.join(dir, n))));
+      if (!wrong && runnableFiles(dir).join('|') !== names.join('|')) wrong = 'a file'; // appeared while hashing
+    } catch { throw new Error(`${engine.name}'s files couldn't be checked. Press Start again to reinstall it.`); }
+    if (wrong) throw new Error(`${engine.name}: ${wrong} was added or changed after install, so it won't run. Press Start again to reinstall it.`);
     return true;
   }
 
@@ -168,7 +177,7 @@ function createEngines(baseDir, engine = XMRIG) {
 }
 
 // ---- Huge pages (Windows "Lock pages in memory") ----
-const WHOAMI = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe');
+const WHOAMI = sys32('whoami.exe');
 // RandomX runs ~50-60% faster with large pages. Windows only allows them for accounts that hold
 // SeLockMemoryPrivilege, which needs an admin to grant it once and a sign-out/in to take effect.
 
@@ -182,6 +191,22 @@ function hugePagesStatus(markerFile) {
   return fs.existsSync(markerFile) ? 'signout' : 'missing';
 }
 
+/** The script that runs as administrator. Its temp file sits in Windows' own Temp folder under a random name, found without any variable. */
+const hugePagesScript = sid => [
+  ELEVATED,
+  `$sid='${sid}'; $n=[guid]::NewGuid().ToString(); $t=[IO.Path]::Combine([IO.Path]::GetDirectoryName($sys), 'Temp'); $f=[IO.Path]::Combine($t, "beam-lpm-$n.inf"); $db=[IO.Path]::Combine($t, "beam-lpm-$n.sdb"); $secedit=$sys+'\\secedit.exe'`,
+  '& $secedit /export /cfg $f /areas USER_RIGHTS | Out-Null',
+  '$c = Get-Content $f',
+  "$line = $c | Where-Object { $_ -like 'SeLockMemoryPrivilege*' }",
+  "if ($line) { if ($line -notmatch [regex]::Escape($sid)) { $c = $c -replace '^(SeLockMemoryPrivilege = .*)$', ('$1,*' + $sid) } }",
+  "else { $c = $c -replace '^\\[Privilege Rights\\]$', (\"[Privilege Rights]`r`nSeLockMemoryPrivilege = *\" + $sid) }",
+  'Set-Content $f $c -Encoding Unicode',
+  '& $secedit /configure /db $db /cfg $f /areas USER_RIGHTS | Out-Null',
+  '$ok = $LASTEXITCODE -eq 0',
+  'Remove-Item $f, $db -ErrorAction SilentlyContinue',
+  'if ($ok) { exit 0 } else { exit 3 }',
+].join('\n');
+
 /**
  * Grants "Lock pages in memory" to this Windows account only, through an admin prompt the user approves.
  * Resolves 'granted', 'cancelled' (prompt declined) or 'failed'. Writes markerFile on success.
@@ -191,25 +216,12 @@ function requestHugePages(markerFile) {
   const csv = require('node:child_process').execFileSync(WHOAMI, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
   const sid = csv.trim().split(',').pop().replace(/"/g, '');
   if (!/^S-1-[\d-]+$/.test(sid)) throw new Error('Could not read your Windows account ID.');
-  const script = [
-    // Admin-only Windows temp folder with a random name: a file in the user's %TEMP% could be swapped while the elevated script reads it.
-    `$sid='${sid}'; $n=[guid]::NewGuid().ToString(); $f=Join-Path $env:windir "Temp\\beam-lpm-$n.inf"; $db=Join-Path $env:windir "Temp\\beam-lpm-$n.sdb"`,
-    'secedit /export /cfg $f /areas USER_RIGHTS | Out-Null',
-    '$c = Get-Content $f',
-    "$line = $c | Where-Object { $_ -like 'SeLockMemoryPrivilege*' }",
-    "if ($line) { if ($line -notmatch [regex]::Escape($sid)) { $c = $c -replace '^(SeLockMemoryPrivilege = .*)$', ('$1,*' + $sid) } }",
-    "else { $c = $c -replace '^\\[Privilege Rights\\]$', (\"[Privilege Rights]`r`nSeLockMemoryPrivilege = *\" + $sid) }",
-    'Set-Content $f $c -Encoding Unicode',
-    'secedit /configure /db $db /cfg $f /areas USER_RIGHTS | Out-Null',
-    '$ok = $LASTEXITCODE -eq 0',
-    'Remove-Item $f, $db -ErrorAction SilentlyContinue',
-    'if ($ok) { exit 0 } else { exit 3 }',
-  ].join('\n');
+  const script = hugePagesScript(sid);
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   // -Wait -PassThru so the app learns whether the prompt was approved; a declined prompt throws in Start-Process.
-  const outer = `try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'; exit $p.ExitCode } catch { exit 2 }`;
+  const outer = `try { $p = Start-Process '${POWERSHELL}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'; exit $p.ExitCode } catch { exit 2 }`;
   return new Promise(resolve => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-Command', outer], { windowsHide: true, stdio: 'ignore' });
+    const child = spawn(POWERSHELL, ['-NoProfile', '-Command', outer], { windowsHide: true, stdio: 'ignore' });
     child.on('error', () => resolve('failed'));
     child.on('exit', code => {
       if (code === 0) { fs.writeFileSync(markerFile, new Date().toISOString()); resolve('granted'); }
@@ -218,4 +230,4 @@ function requestHugePages(markerFile) {
   });
 }
 
-module.exports = { createEngines, XMRIG, xmrigFor, XMRIG_CUDA, SRBMINER, sha256File, hugePagesStatus, requestHugePages };
+module.exports = { createEngines, XMRIG, xmrigFor, XMRIG_CUDA, SRBMINER, sha256File, hugePagesStatus, requestHugePages, hugePagesScript, ELEVATED };

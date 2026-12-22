@@ -27,11 +27,12 @@ const KDF = 2; // accounts signed in before v0.5.2 (KDF 1) keep working on their
 const MAX_BODY = 2 * 1024 * 1024;
 const MAX_SAMPLES = 9000;
 const MAX_PEERS = 32;
-const MAX_PEER_FILE = 8 * 1024 * 1024;
-const MAX_PEER_BYTES = 64 * 1024 * 1024; // all PCs' history together
+const MAX_PEER_FILE = 2 * 1024 * 1024; // each PC's own share (about 45 days), oldest samples dropped first: 32 PCs = 64 MB, and no PC can use up another's
 const PEER_EXPIRY_MS = 30 * 864e5; // a PC not seen for 30 days is forgotten (it comes back by itself if it's real)
 const ONLINE_MS = 90 * 1000;
 const MAX_SKEW_MS = 10 * 60 * 1000;
+const MAX_AHEAD_MS = 60 * 1000; // settings and samples dated further ahead than this wait until their time comes
+const ANNOUNCE_BYTES = 1024; // every announce is this long inside, whatever the PC is called
 const BUCKET_MS = 10 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/; // lower case only (randomUUID), so a blocked id can't come back in capitals
 const isId = id => typeof id === 'string' && UUID.test(id);
@@ -78,6 +79,9 @@ function open(key, buf) {
   } catch { return null; }
 }
 
+/** The broadcast address of an adapter's network: 192.168.1.20 / 255.255.255.0 -> 192.168.1.255. */
+const broadcastOf = (ip, mask) => { const m = mask.split('.').map(Number); return ip.split('.').map((x, i) => (Number(x) | (~m[i] & 255))).join('.'); };
+
 /** Home and link-local addresses only: BEAM never syncs with, or connects to, anything on the internet. */
 function isLocalIp(ip) {
   const a = String(ip || '').replace(/^::ffff:/i, '');
@@ -108,7 +112,7 @@ function cleanRecord(r, id) {
 }
 function cleanSample(s, now) {
   const t = s?.t;
-  if (typeof t !== 'number' || !Number.isFinite(t) || t > now + MAX_SKEW_MS || t < now - 31 * 864e5) return null;
+  if (typeof t !== 'number' || !Number.isFinite(t) || t > now + MAX_AHEAD_MS || t < now - 31 * 864e5) return null;
   return { t, cpu: cleanDevice(s.cpu), gpu: cleanDevice(s.gpu), life: num(s.life, 1e12), pend: num(s.pend, 1e12) };
 }
 
@@ -133,10 +137,10 @@ function createAccount(opts) {
     for (const [id, p] of Object.entries(s.peers && typeof s.peers === 'object' ? s.peers : {})) {
       if (!isId(id) || !p || typeof p !== 'object') continue;
       peers[id] = { joinedAt: text(p.joinedAt, 40), ack: num(p.ack, Date.now()) ?? 0, last: num(p.last, Date.now() + MAX_SKEW_MS) ?? 0,
-        seen: num(p.seen, 1e14), ip: typeof p.ip === 'string' && isLocalIp(p.ip) ? p.ip : null, port: Number.isInteger(p.port) ? p.port : null,
+        seen: num(p.seen, 1e14), linked: p.linked === true, ip: typeof p.ip === 'string' && isLocalIp(p.ip) ? p.ip : null, port: Number.isInteger(p.port) ? p.port : null,
         name: text(p.name, 64), record: cleanRecord(p.record, id) };
     }
-    return { address: s.address, joinedAt: text(s.joinedAt, 40), sharedAt: num(s.sharedAt, Date.now() + MAX_SKEW_MS) ?? 0, keyAt: num(s.keyAt, Date.now() + MAX_SKEW_MS) ?? 0, kdf: s.kdf === KDF ? KDF : 1, lan: s.kdf === KDF ? s.lan !== false : true, // linking is on by default; only a choice made since v0.5.2 turns it off
+    return { address: s.address, joinedAt: text(s.joinedAt, 40), sharedAt: Math.min(num(s.sharedAt, 1e14) ?? 0, Date.now()), keyAt: Math.min(num(s.keyAt, 1e14) ?? 0, Date.now()), kdf: s.kdf === KDF ? KDF : 1, lan: s.kdf === KDF ? s.lan !== false : true, // linking is on by default; only a choice made since v0.5.2 turns it off
       blocked: Array.isArray(s.blocked) ? s.blocked.filter(isId) : [], homeNets: Array.isArray(s.homeNets) ? s.homeNets.filter(n => /^\d+\.\d+\.\d+$/.test(n)).slice(-8) : [], peers,
       lastSyncAt: num(s.lastSyncAt, Date.now()) ?? (Array.isArray(s.homeNets) && s.homeNets.length ? Date.now() : 0) }; // 0.6.4 had no lastSyncAt
   }
@@ -165,13 +169,17 @@ function createAccount(opts) {
   }
   const linkable = () => Boolean(encKey && state?.lan && state.kdf === KDF);
 
-  /** True the first time a message is seen; a replayed copy (same IV) within the time window is refused. */
-  function fresh(buf) {
-    const now = Date.now();
-    if (seenIv.size > 5000) for (const [k, exp] of seenIv) if (exp < now) seenIv.delete(k);
-    if (seenIv.size > 20000) return false; // flood: refuse rather than grow
-    const k = buf.subarray(0, 12).toString('hex');
-    if (seenIv.has(k)) return false;
+  const ivOf = buf => buf.subarray(0, 12).toString('hex');
+  /**
+   * The last gate for a message that opened with our key: not a replay, from a PC with a slot, within its rate. Only an
+   * accepted message is remembered or counted, so replaying a captured one costs its real sender nothing, and made-up
+   * device ids can't fill the memory (32 PCs x 30 a minute x 20 minutes fits in it).
+   */
+  function accept(body, id, ip) {
+    const now = Date.now(), k = ivOf(body);
+    if (seenIv.has(k) || !roomFor(id, ip) || !rateOk(id)) return false;
+    if (seenIv.size > 5000) for (const [x, exp] of seenIv) if (exp < now) seenIv.delete(x);
+    if (seenIv.size > 25000) return false;
     seenIv.set(k, now + 2 * MAX_SKEW_MS);
     return true;
   }
@@ -179,14 +187,17 @@ function createAccount(opts) {
   // A PC announces itself and answers only on networks where it synced with your other PCs before (by /24). A network is
   // recorded only after a two-way sync over TCP (a spoofed packet can't complete one), and only if this PC is on it too, so a
   // MacBook at a cafe or hotel stays quiet. With no such network yet, or no sync for a day, it looks for your other PCs during
-  // the first hour of every six it runs (announces are always listened to, so two PCs find each other in either one's hour).
-  // shortcut: a hotel that happens to use the same 192.168.x.0/24 as home counts as home.
+  // the first hour of every six it runs. A PC that was never linked hears announces at any time (its first other PC may be set up
+  // whenever); after that, announces from other networks are ignored and nothing is sent to them.
+  // shortcut: a hotel that happens to use the same 192.168.x.0/24 as home counts as home, and a second site with its own PCs
+  // links only once there was no sync for a day; tell networks apart by the router's address if that ever matters.
   const net24 = ip => String(ip).replace(/^::ffff:/i, '').split('.').slice(0, 3).join('.');
   const ownNets = () => Object.values(os.networkInterfaces()).flat().filter(i => i && (i.family === 'IPv4' || i.family === 4) && !i.internal).map(i => net24(i.address));
   const homeKnown = () => Boolean(state?.homeNets?.length) && Date.now() - (state.lastSyncAt || 0) < 864e5;
   const looking = () => (Date.now() - startedAt) % (6 * 3600e3) < 3600e3;
   const atHome = () => (homeKnown() ? ownNets().some(n => state.homeNets.includes(n)) : looking());
   const reachable = sock => (homeKnown() ? state.homeNets.includes(net24(sock.localAddress)) : looking()); // judged by the interface it came in on
+  const mayTalkTo = ip => !state.homeNets.length || state.homeNets.includes(net24(ip)) || (!homeKnown() && looking());
   function synced(ip) {
     state.lastSyncAt = Date.now();
     const n = net24(ip), mine = ownNets();
@@ -201,14 +212,22 @@ function createAccount(opts) {
     if (!r || now - r.from > 60000) { if (rates.size > 256) rates.clear(); rates.set(id, { n: 1, from: now }); return true; }
     return ++r.n <= 30;
   }
-  /** A new PC takes one of the 32 slots: at most 3 new ones per 10 minutes, and PCs not seen for 30 days are forgotten. */
-  function roomFor(id) {
+  /**
+   * A new PC takes one of the 32 slots: at most 3 new ones per 10 minutes from one address, 12 in all. PCs not seen for 30 days
+   * are forgotten; when all slots are taken, one that never finished a two-way sync and is offline makes room.
+   */
+  function roomFor(id, ip) {
     if (state.peers[id]) return true;
     const now = Date.now();
     for (const [pid, p] of Object.entries(state.peers)) if (now - (p.seen || Date.parse(p.joinedAt) || 0) > PEER_EXPIRY_MS) forget(pid);
-    newPeers = newPeers.filter(t => now - t < 600000);
-    if (Object.keys(state.peers).length >= MAX_PEERS || newPeers.length >= 3) return false;
-    newPeers.push(now);
+    newPeers = newPeers.filter(x => now - x.t < 600000);
+    if (newPeers.length >= 12 || newPeers.filter(x => x.ip === ip).length >= 3) return false;
+    if (Object.keys(state.peers).length >= MAX_PEERS) {
+      const spare = Object.entries(state.peers).filter(([, p]) => !p.linked && now - (p.seen || 0) > ONLINE_MS).sort((a, b) => (a[1].seen || 0) - (b[1].seen || 0))[0];
+      if (!spare) return false;
+      forget(spare[0]);
+    }
+    newPeers.push({ t: now, ip });
     return true;
   }
   function forget(id) {
@@ -216,11 +235,26 @@ function createAccount(opts) {
     histories.delete(id);
     try { fs.rmSync(path.join(peerDir, `${id}.jsonl`)); } catch { /* none */ }
   }
-  const peerBytes = () => { try { return fs.readdirSync(peerDir).reduce((n, f) => n + fs.statSync(path.join(peerDir, f)).size, 0); } catch { return 0; } };
+  /** Adds samples to a PC's history file and returns the time of the last one saved; over its size, the oldest go. */
+  function saveSamples(id, samples) {
+    const file = historyOf(id).file;
+    let lines = samples.map(s => JSON.stringify(s));
+    const bytes = lines.reduce((n, l) => n + l.length + 1, 0);
+    let size = 0;
+    try { size = fs.statSync(file).size; } catch { /* none yet */ }
+    if (size + bytes > MAX_PEER_FILE) {
+      const old = size ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+      const keep = [];
+      let n = 0;
+      for (const l of [...old, ...lines].reverse()) { if ((n += l.length + 1) > MAX_PEER_FILE * 0.75) break; keep.push(l); }
+      fs.writeFileSync(file, keep.reverse().join('\n') + '\n');
+    } else fs.appendFileSync(file, lines.join('\n') + '\n');
+    return samples.at(-1).t;
+  }
 
   // ---- Receiving ----
   function onAnnounce(msg, rinfo) {
-    if (msg.length < 21 || msg.length > 2048 || !msg.subarray(0, 5).equals(MAGIC) || !localOk(rinfo.address)) return; // listening tells nobody anything
+    if (msg.length < 21 || msg.length > 2048 || !msg.subarray(0, 5).equals(MAGIC) || !localOk(rinfo.address) || !mayTalkTo(rinfo.address)) return;
     const b = bucket(Date.now()), buckets = [b - 1, b, b + 1];
     const t = msg.subarray(5, 13);
     if (!buckets.some(x => accountTag(macKey, x).equals(t))) {
@@ -229,8 +263,11 @@ function createAccount(opts) {
     }
     const body = msg.subarray(21);
     const a = open(encKey, body);
-    if (!a || !isId(a.dev) || a.dev === me() || state.blocked.includes(a.dev) || !timely(a.t) || !rateOk(a.dev)) return;
-    if (!Number.isInteger(a.port) || a.port < 1024 || a.port > 65535 || !fresh(body) || !roomFor(a.dev)) return;
+    if (!a || !isId(a.dev) || a.dev === me() || state.blocked.includes(a.dev) || !timely(a.t)) return;
+    if (!Number.isInteger(a.port) || a.port < 1024 || a.port > 65535) return;
+    // The sender's own addresses are sealed inside (since 0.6.6): a captured announce sent on from another address is refused.
+    if (Array.isArray(a.ips) && !a.ips.includes(rinfo.address)) return;
+    if (!accept(body, a.dev, rinfo.address)) return;
     const p = state.peers[a.dev] ??= { joinedAt: new Date().toISOString(), ack: 0, last: 0 };
     const isNew = !p.seen;
     Object.assign(p, { ip: rinfo.address, port: a.port, seen: Date.now(), name: text(a.name, 64) });
@@ -239,24 +276,21 @@ function createAccount(opts) {
 
   function handleSync(body, ip) {
     const m = open(encKey, body);
-    if (!m || !isId(m.from) || m.from === me() || state.blocked.includes(m.from) || !timely(m.t) || !rateOk(m.from) || !fresh(body) || !roomFor(m.from)) return null;
+    if (!m || !isId(m.from) || m.from === me() || state.blocked.includes(m.from) || !timely(m.t) || !accept(body, m.from, ip)) return null;
     synced(ip);
     const p = state.peers[m.from] ??= { joinedAt: new Date().toISOString(), ack: 0, last: 0 };
     const rec = cleanRecord(m.record, m.from);
     if (rec) p.record = rec;
     p.seen = Date.now();
-    const h = historyOf(m.from);
-    let size = 0;
-    try { size = fs.statSync(h.file).size; } catch { /* none yet */ }
     const now = Date.now(), out = [];
+    let newest = p.last;
     for (const raw of Array.isArray(m.samples) ? m.samples.slice(0, MAX_SAMPLES) : []) {
       const s = cleanSample(raw, now);
-      if (s && s.t > p.last) { out.push(s); p.last = s.t; }
+      if (s && s.t > newest) { out.push(s); newest = s.t; }
     }
-    const lines = out.length ? out.map(s => JSON.stringify(s)).join('\n') + '\n' : '';
-    if (lines && size + lines.length <= MAX_PEER_FILE && peerBytes() + lines.length <= MAX_PEER_BYTES) fs.appendFileSync(h.file, lines);
+    if (out.length) p.last = saveSamples(m.from, out); // only what is on disk counts as received, so nothing is lost if this throws
     // Account-wide settings: take them only if they're newer than ours (and not from the future).
-    const at = num(m.sharedAt, now + MAX_SKEW_MS), kAt = num(m.keyAt, now + MAX_SKEW_MS);
+    const at = num(m.sharedAt, now + MAX_AHEAD_MS), kAt = num(m.keyAt, now + MAX_AHEAD_MS);
     if (m.shared && typeof m.shared === 'object' && opts.applyShared) {
       const take = {};
       if (at && at > (state.sharedAt || 0)) take.settings = m.shared.settings;
@@ -272,18 +306,26 @@ function createAccount(opts) {
       }
     }
     save();
-    return { ok: true, have: p.last };
+    return { ok: true, have: p.last, re: ivOf(body) }; // names the request it answers, so an old reply can't stand in for a new one
   }
 
   // ---- Sending ----
+  /** Where to announce: only the home networks this PC is on, each on its own adapter; everywhere while looking for the first PC. */
+  function targets() {
+    if (opts.announceTo) return opts.announceTo;
+    const home = homeKnown() ? Object.values(os.networkInterfaces()).flat().filter(i => i && (i.family === 'IPv4' || i.family === 4) && !i.internal && state.homeNets.includes(net24(i.address))) : [];
+    return (home.length ? home.map(i => broadcastOf(i.address, i.netmask)) : ['255.255.255.255']).map(host => ({ host, port: UDP_PORT }));
+  }
   function announce() {
     if (!udp || !port || !atHome()) return;
     const now = Date.now();
-    const name = text(getRecord().name, 64);
-    const body = seal(encKey, { dev: me(), name, port, t: now, pad: ' '.repeat(64 - name.length) }); // same size whatever the PC's name
+    const ips = Object.values(os.networkInterfaces()).flat().filter(i => i && (i.family === 'IPv4' || i.family === 4)).map(i => i.address).slice(0, 24);
+    const msg = { dev: me(), name: text(getRecord().name, 64), port, t: now, ips, pad: '' };
+    msg.pad = ' '.repeat(Math.max(0, ANNOUNCE_BYTES - Buffer.byteLength(JSON.stringify(msg)))); // measured in bytes: names like "é" or "\"" take more than one
+    const body = seal(encKey, msg);
     // Random filler where 0.6.3 and older put an address tag: anyone who knew the public address could spot this PC on any network.
     const pkt = Buffer.concat([MAGIC, accountTag(macKey, bucket(now)), crypto.randomBytes(8), body]);
-    for (const to of opts.announceTo ?? [{ host: '255.255.255.255', port: UDP_PORT }]) udp.send(pkt, to.port, to.host, () => {});
+    for (const to of targets()) udp.send(pkt, to.port, to.host, () => {});
   }
 
   function post(p, buf) {
@@ -303,13 +345,14 @@ function createAccount(opts) {
   /** Send this PC's record and any history the peer doesn't have yet (at most 30 days on the first sync). */
   async function push(id) {
     const p = state.peers[id];
-    if (!linkable() || !p?.ip || !localOk(p.ip) || !Number.isInteger(p.port) || p.port < 1024 || Date.now() - (p.seen || 0) > ONLINE_MS) return;
+    if (!linkable() || !p?.ip || !localOk(p.ip) || !mayTalkTo(p.ip) || !Number.isInteger(p.port) || p.port < 1024 || Date.now() - (p.seen || 0) > ONLINE_MS) return;
     const since = Math.max(p.ack || 0, Date.now() - 30 * 864e5);
     const samples = readOwnHistory(since + 1).slice(-MAX_SAMPLES).map(({ pool, ...s }) => s); // pool reports stay on this PC
     const shared = opts.getShared ? { sharedAt: state.sharedAt || 0, keyAt: state.keyAt || 0, shared: opts.getShared() } : {};
-    const reply = open(encKey, await post(p, seal(encKey, { from: me(), t: Date.now(), record: getRecord(), samples, ...shared })));
-    if (!reply?.ok) throw new Error('peer did not accept');
-    synced(p.ip);
+    const msg = seal(encKey, { from: me(), t: Date.now(), record: getRecord(), samples, ...shared });
+    const reply = open(encKey, await post(p, msg));
+    if (!reply?.ok || (reply.re !== undefined && reply.re !== ivOf(msg))) throw new Error('peer did not accept');
+    if (reply.re) { p.linked = true; synced(p.ip); } // 0.6.5 and older don't name the request, so their reply proves nothing about this network
     p.ack = Math.min(Date.now(), Math.max(p.ack || 0, num(reply.have, 1e14) ?? 0));
     save();
   }
@@ -320,7 +363,7 @@ function createAccount(opts) {
   function start() {
     if (!loadKey() || server || !linkable()) return;
     server = http.createServer((req, res) => {
-      if (req.method !== 'POST' || req.url !== '/v1/sync') { res.writeHead(403).end(); return; }
+      if (req.method !== 'POST' || req.url !== '/v1/sync') { req.socket.destroy(); return; }
       if (Number(req.headers['content-length'] || 0) > MAX_BODY) { res.writeHead(413).end(); req.destroy(); return; }
       const chunks = []; let size = 0;
       req.on('data', c => { size += c.length; if (size > MAX_BODY) { res.writeHead(413).end(); req.destroy(); } else chunks.push(c); });
@@ -425,4 +468,4 @@ function createAccount(opts) {
   return { join, leave, start, stop, status, block, unblock, setLan, pushAll, touchShared, get sharedAt() { return state?.sharedAt ?? 0; }, get keyAt() { return state?.keyAt ?? 0; }, announce, peerHistory, get port() { return port; } };
 }
 
-module.exports = { createAccount, deriveKey, passwordProblem, isLocalIp, cleanRecord, cleanSample, seal, open, UDP_PORT };
+module.exports = { createAccount, deriveKey, passwordProblem, isLocalIp, cleanRecord, cleanSample, seal, open, accountTag, broadcastOf, UDP_PORT };

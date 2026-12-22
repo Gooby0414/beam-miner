@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.6 (Windows and macOS): third security review fixes
+From a third AI-agent security review.
+- Release checks: Mac zips and disk images are accepted only in one exact layout (every byte accounted for, one partition, consistent file tables), every signature is recomputed, and Info.plist and package.json are compared in full. Windows installers now get the same kind of check: their contents must be official Electron plus this source.
+- PC linking: replaying a captured message can't lock a real PC out, made-up device ids can't block syncing, and one PC's history can't push out another's. Nothing is sent to a PC outside your home network, and a reply must answer the exact request. A shared setting dated more than a minute ahead waits; shared temperature limits can't go below 70 °C.
+- BEAM Intelligence: your other PCs are numbered instead of named, so computer names are never sent to Google.
+- Worker names: if yours was still the computer's name (the default up to 0.6.4), it changes once to beam-xxxxxx, because pools show it publicly. You can type any name you like in the Start form.
+- Mining engines: the list of allowed files is built into the app, reinstalling starts from an empty folder, and "Press Start again" now really reinstalls a changed engine. The engine files and payout login are checked again just after each launch.
+- The app starts only with command-line switches it knows, ignores variables that change which certificates it trusts, and finds Windows' own tools without trusting variables. The huge-pages administrator step does the same.
+- Updates: the downloaded file is copied to a private folder and checked there before it runs. The Mac installer script keeps the old app until the new one is in place.
+- "Remove PC" now says plainly that a lost or hacked PC needs a new password on your other PCs.
+
 ## 0.6.5 (Windows and macOS): security retest fixes
 From a second 14-agent security review.
 - Mac releases: every file in the Mac app, zip and dmg is now checked against the official Electron release and this source before it's signed (before, only the app code was), so a tampered build machine can't slip code into everyone's update.

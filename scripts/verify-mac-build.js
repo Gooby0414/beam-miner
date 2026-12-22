@@ -4,6 +4,7 @@
 //   - every file outside app.asar is the official Electron release (hash-pinned zip), byte for byte; Mach-O binaries may
 //     differ only in their ad-hoc code signature and, in Electron Framework, the fuse bytes we set;
 //   - fuses, entitlements and the hardened-runtime flag are exactly what package.json asks for;
+//   - every signature is recomputed: the hashes in it must match the files, and the seal lists hold the standard rules;
 //   - Info.plist is Electron's with only our name/id/version/asar-hash changes, and the asar hash matches the asar;
 //   - every file in app.asar is this checkout, and nothing else is in the bundle;
 //   - each dmg holds exactly the verified zip's app, plus the Applications link and Finder layout files.
@@ -14,9 +15,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const asar = require('@electron/asar');
-const plist = require('plist');
 const { readZip } = require('./lib/zipread');
 const { readDmg } = require('./lib/dmgread');
+const { strictPlist } = require('./lib/strictplist');
 
 const root = path.join(__dirname, '..');
 const pkg = require('../package.json');
@@ -70,6 +71,9 @@ function fuseWire(buf) {
   return { at: at + 34, len: buf[at + 33], wire: buf.toString('latin1', at + 34, at + 34 + buf[at + 33]), version: buf[at + 32] };
 }
 
+/** Electron's default fuses with the ones package.json sets. */
+const expectedFuses = wire => [...wire].map((c, i) => (pkg.build.electronFuses[FUSES[i]] === undefined || c === 'r' ? c : pkg.build.electronFuses[FUSES[i]] ? '1' : '0')).join('');
+
 // DER entitlements as codesign writes them (keys sorted), for comparison byte for byte.
 function derEntitlements(obj) {
   const tlv = (tag, body) => {
@@ -84,21 +88,59 @@ function derEntitlements(obj) {
   return tlv(0x70, Buffer.concat([tlv(0x02, Buffer.from([1])), tlv(0xb0, Buffer.concat(pairs))]));
 }
 
-function checkSignature(rel, buf, m, ents, problems) {
+// An empty requirement set and an empty certificate blob: what an ad-hoc signature has.
+const NO_REQUIREMENTS = Buffer.from('fade0c010000000c00000000', 'hex'), NO_CERTIFICATE = Buffer.from('fade0b0100000008', 'hex');
+const sha = b => crypto.createHash('sha256').update(b).digest();
+
+/**
+ * The ad-hoc signature, in full: its parts and nothing else, the hardened-runtime flag, and every hash in it recomputed
+ * from the file. ctx: { id: expected identifier or RegExp, info: Info.plist bytes, seal: CodeResources bytes }.
+ * Returns the signature's own hash (cdhash), which the enclosing bundle's seal list refers to.
+ */
+function checkSignature(rel, buf, m, ents, ctx, problems) {
+  const bad = why => { problems.push(`${rel}: ${why}`); return null; };
   const sb = buf.subarray(m.csOff, m.csOff + m.csSize);
-  if (buf.length !== m.csOff + m.csSize || sb.length < 12 || sb.readUInt32BE(0) !== 0xfade0cc0) return problems.push(`${rel}: code signature is not where it should be`);
-  let runtime = false;
-  for (let i = 0, n = sb.readUInt32BE(8); i < n; i++) {
-    const type = sb.readUInt32BE(12 + i * 8), o = sb.readUInt32BE(16 + i * 8), blob = sb.subarray(o, o + sb.readUInt32BE(o + 4));
-    if (type === 0 || (type >= 0x1000 && type <= 0x1004)) runtime = runtime || Boolean(blob.readUInt32BE(12) & 0x10000);
-    else if (type === 5) { if (JSON.stringify(plist.parse(blob.subarray(8).toString('utf8'))) !== JSON.stringify(ents)) problems.push(`${rel}: entitlements differ from ${pkg.build.mac.entitlements}`); }
-    else if (type === 7) { if (!blob.subarray(8).equals(derEntitlements(ents))) problems.push(`${rel}: DER entitlements differ from ${pkg.build.mac.entitlements}`); }
-    else if (type !== 2 && type !== 0x10000) problems.push(`${rel}: unexpected code signature part ${type.toString(16)}`);
+  if (buf.length !== m.csOff + m.csSize || sb.length < 12 || sb.readUInt32BE(0) !== 0xfade0cc0) return bad('code signature is not where it should be');
+  const isExe = m.type === 2, want = isExe ? [0, 2, 5, 7, 0x10000] : [0, 2, 0x10000];
+  const n = sb.readUInt32BE(8), parts = new Map();
+  if (n !== want.length) return bad('unexpected code signature parts');
+  let at = 12 + n * 8;
+  for (let i = 0; i < n; i++) {
+    const type = sb.readUInt32BE(12 + i * 8), o = sb.readUInt32BE(16 + i * 8);
+    if (type !== want[i] || o !== at || o + 8 > sb.length) return bad('unexpected code signature parts');
+    const len = sb.readUInt32BE(o + 4);
+    if (len < 8 || o + len > sb.length) return bad('unexpected code signature parts');
+    parts.set(type, sb.subarray(o, o + len)); at = o + len;
   }
-  if (m.type === 2 && !runtime) problems.push(`${rel}: executable is not signed with the hardened runtime`);
+  // Bytes after it are what is left of the longer signature codesign replaced: read-only data that nothing refers to.
+  if (at !== sb.readUInt32BE(4)) return bad('unexpected code signature parts');
+  const cd = parts.get(0);
+  const flags = cd.readUInt32BE(12), hashAt = cd.readUInt32BE(16), idAt = cd.readUInt32BE(20), nSpecial = cd.readUInt32BE(24), nCode = cd.readUInt32BE(28), limit = cd.readUInt32BE(32);
+  if (cd.readUInt32BE(0) !== 0xfade0c02 || cd.readUInt32BE(8) !== 0x20500 || cd[36] !== 32 || cd[37] !== 2 || cd[38] || ![12, 14].includes(cd[39])) return bad('unexpected code signature format');
+  if (flags !== 0x10002) bad(isExe ? 'executable is not signed with the hardened runtime' : 'unexpected code signature flags'); // ad-hoc + runtime, nothing else
+  if (cd.readUInt32BE(40) || cd.readUInt32BE(44) || cd.readUInt32BE(48) || cd.readBigUInt64BE(56) || cd.readBigUInt64BE(80) !== (isExe ? 1n : 0n)) bad('unexpected code signature fields');
+  const id = cd.toString('latin1', idAt, cd.indexOf(0, idAt));
+  if (typeof ctx.id === 'string' ? id !== ctx.id : !ctx.id.test(id)) bad(`signed as ${id}`);
+  const page = 2 ** cd[39];
+  if (limit !== m.csOff || nCode !== Math.ceil(limit / page) || hashAt + nCode * 32 !== cd.length) return bad('code signature does not cover the file');
+  for (let i = 0; i < nCode; i++) if (!sha(buf.subarray(i * page, Math.min((i + 1) * page, limit))).equals(cd.subarray(hashAt + i * 32, hashAt + i * 32 + 32))) return bad('code signature does not match the file');
+  if (!parts.get(2).equals(NO_REQUIREMENTS) || !parts.get(0x10000).equals(NO_CERTIFICATE)) bad('unexpected code signature parts');
+  if (isExe) {
+    const x = parts.get(5), d = parts.get(7);
+    const own = fs.readFileSync(path.join(root, pkg.build.mac.entitlements), 'utf8').replace(/\r\n/g, '\n');
+    if (x.readUInt32BE(0) !== 0xfade7171 || x.toString('utf8', 8) !== own) bad(`entitlements differ from ${pkg.build.mac.entitlements}`);
+    if (d.readUInt32BE(0) !== 0xfade7172 || !d.subarray(8).equals(derEntitlements(ents))) bad(`DER entitlements differ from ${pkg.build.mac.entitlements}`);
+  }
+  // Special hashes: Info.plist, requirements, seal list, then the two entitlement forms.
+  const special = { 1: ctx.info, 2: parts.get(2), 3: ctx.seal, 5: parts.get(5), 7: parts.get(7) };
+  for (let i = 1; i <= nSpecial; i++) {
+    const got = cd.subarray(hashAt - i * 32, hashAt - i * 32 + 32), src = special[i];
+    if (src ? !got.equals(sha(src)) : !got.every(b => !b)) bad('code signature does not match its bundle');
+  }
+  return sha(cd).subarray(0, 20);
 }
 
-function sameMachO(rel, got, want, ents, problems) {
+function sameMachO(rel, got, want, ents, ctx, problems) {
   const a = macho(got), b = macho(want);
   if (!a?.csOff || !b || a.type !== b.type) return problems.push(`${rel}: binary differs from official Electron`);
   const g = Buffer.from(got.subarray(0, a.csOff));
@@ -118,17 +160,17 @@ function sameMachO(rel, got, want, ents, problems) {
   const fg = fuseWire(g), fw = fuseWire(w);
   if (fg || fw) {
     if (!fg || !fw || fg.at !== fw.at || fg.len !== fw.len || fg.version !== fw.version) return problems.push(`${rel}: fuse block differs from official Electron`);
-    const expect = [...fw.wire].map((c, i) => (pkg.build.electronFuses[FUSES[i]] === undefined || c === 'r' ? c : pkg.build.electronFuses[FUSES[i]] ? '1' : '0')).join('');
+    const expect = expectedFuses(fw.wire);
     if (fg.wire !== expect) problems.push(`${rel}: fuses are ${fg.wire}, expected ${expect}`);
     g.fill(0, fg.at, fg.at + fg.len); w.fill(0, fw.at, fw.at + fw.len);
   }
   if (!g.equals(w)) return problems.push(`${rel}: binary differs from official Electron`);
-  checkSignature(rel, got, a, ents, problems);
+  return checkSignature(rel, got, a, ents, ctx, problems);
 }
 
 // --- Info.plist: official values except the keys electron-builder is told to set ---
 function expectedPlist(rel, off, asarHash) {
-  const p = plist.parse(off.toString('utf8'));
+  const p = strictPlist(off);
   const helper = rel.match(/^Contents\/Frameworks\/(.+ Helper(?: \((\w+)\))?)\.app\/Contents\/Info\.plist$/);
   if (helper) return { ...p, CFBundleIdentifier: `${pkg.build.appId}.helper${helper[2] ? `.${helper[2]}` : ''}`, CFBundleDisplayName: helper[1], CFBundleExecutable: helper[1], CFBundleVersion: pkg.version };
   if (rel !== 'Contents/Info.plist') return null;
@@ -160,10 +202,12 @@ function verifyAsar(buf, problems) {
       const local = path.join(root, rel);
       if (!fs.existsSync(local)) { problems.push(`app.asar: ${rel} is not in this checkout`); continue; }
       const got = asar.extractFile(tmp, rel), want = fs.readFileSync(local);
-      // electron-builder rewrites every package.json (drops build/dev fields): compare only what runs.
+      // electron-builder drops a few build-only fields from every package.json; everything that is there must be the same
+      // (Electron reads more than the obvious ones, such as v8Flags and productName).
       if (path.basename(rel) === 'package.json') {
-        const pick = j => JSON.stringify({ name: j.name, version: j.version, main: j.main, exports: j.exports ?? null, type: j.type ?? null, dependencies: j.dependencies ?? {} });
-        if (pick(JSON.parse(got)) !== pick(JSON.parse(want))) problems.push(`app.asar: ${rel} name/version/main/dependencies differ`);
+        const g = JSON.parse(got), w = JSON.parse(want);
+        for (const k of ['scripts', 'devDependencies', 'build', 'keywords']) if (!(k in g)) delete w[k];
+        if (canon(g) !== canon(w)) problems.push(`app.asar: ${rel} differs from this checkout`);
         continue;
       }
       // Windows git may check text out with CRLF; the Mac runner has LF. Line endings alone don't count, in text files only.
@@ -176,12 +220,49 @@ function verifyAsar(buf, problems) {
   }
 }
 
+/**
+ * A bundle's seal list (CodeResources): the standard rules, and every listed file with the hash it really has.
+ * cdhashes: nested code already checked, by path.
+ */
+const SEAL_RULES = '0b0980d44147fc655bbcce3005d2c604'; // md5 of codesign's standard rules + rules2, only to tell them from any others
+function checkSeal(rel, base, files, cdhashes, problems) {
+  const bad = why => problems.push(`${rel}: ${why}`);
+  let p;
+  try { p = strictPlist(files.get(rel).data); } catch (err) { return bad(err.message); }
+  if (Object.keys(p).sort().join() !== 'files,files2,rules,rules2') return bad('unexpected seal list');
+  if (crypto.createHash('md5').update(JSON.stringify([p.rules, p.rules2])).digest('hex') !== SEAL_RULES) bad('non-standard seal rules');
+  const value = v => (Buffer.isBuffer(v) ? { hash: v } : v);
+  for (const [k, raw] of Object.entries(p.files)) {
+    const v = value(raw), f = files.get(base + k);
+    if (Object.keys(v).some(x => !['hash', 'optional'].includes(x)) || !f?.data || !crypto.createHash('sha1').update(f.data).digest().equals(Buffer.from(v.hash))) bad(`wrong entry for ${k}`);
+  }
+  for (const [k, v] of Object.entries(p.files2)) {
+    const f = files.get(base + k), keys = Object.keys(v).filter(x => x !== 'optional').sort().join();
+    const ok = keys === 'hash2' ? f?.data && sha(f.data).equals(Buffer.from(v.hash2))
+      : keys === 'symlink' ? f?.link === v.symlink
+      : keys === 'cdhash,requirement' ? cdhashes.get(base + k)?.equals(Buffer.from(v.cdhash)) && v.requirement === `cdhash H"${Buffer.from(v.cdhash).toString('hex')}"`
+      : false;
+    if (!ok) bad(`wrong entry for ${k}`);
+  }
+}
+
 const APP_UPDATE_YML = 'owner: Gooby0414\nrepo: beam-miner\nprovider: github\nupdaterCacheDirName: beam-miner-updater\n';
+
+/** The code bundles in the app: where each keeps its executable, Info.plist and seal list. */
+function bundlesIn(off) {
+  const out = [{ dir: '', base: 'Contents/', exe: `Contents/MacOS/${pkg.build.productName}`, info: 'Contents/Info.plist', seal: 'Contents/_CodeSignature/CodeResources' }];
+  for (const rel of off.keys()) {
+    const app = rel.match(/^Contents\/Frameworks\/([^/]+)\.app$/), fw = rel.match(/^Contents\/Frameworks\/([^/]+)\.framework$/);
+    if (app) out.push({ dir: rel, base: `${rel}/Contents/`, exe: `${rel}/Contents/MacOS/${app[1]}`, info: `${rel}/Contents/Info.plist`, seal: `${rel}/Contents/_CodeSignature/CodeResources` });
+    if (fw) out.push({ dir: rel, base: `${rel}/Versions/A/`, exe: `${rel}/Versions/A/${fw[1]}`, info: `${rel}/Versions/A/Resources/Info.plist`, seal: `${rel}/Versions/A/_CodeSignature/CodeResources` });
+  }
+  return out;
+}
 
 function verifyApp(label, files, arch) {
   const problems = [];
   const { app: off, top } = official(arch);
-  const ents = plist.parse(fs.readFileSync(path.join(root, pkg.build.mac.entitlements), 'utf8'));
+  const ents = require('plist').parse(fs.readFileSync(path.join(root, pkg.build.mac.entitlements), 'utf8')); // our own file
   const asarFile = files.get('Contents/Resources/app.asar');
   const asarHash = asarFile?.data ? verifyAsar(asarFile.data, problems) : (problems.push('no app.asar'), null);
   // Files electron-builder adds, and what each must be.
@@ -191,19 +272,38 @@ function verifyApp(label, files, arch) {
     'Contents/Resources/LICENSE.electron.txt': v => Boolean(v.data?.equals(top.get('LICENSE').data)),
     'Contents/Resources/LICENSES.chromium.html': v => Boolean(v.data?.equals(top.get('LICENSES.chromium.html').data)),
   };
+  // Seal lists exist only in real bundles: the app, its helpers and its frameworks.
+  const bundles = bundlesIn(off), seals = new Map(bundles.filter(b => b.seal).map(b => [b.seal, b]));
+  const cdhashes = new Map(), inner = (a, b) => b.split('/').length - a.split('/').length; // deepest first: a bundle's list names the code inside it
   for (const [rel, v] of files) {
     const o = off.get(rel);
     if (extra[rel]) { if (!extra[rel](v) || v.exec) problems.push(`${rel}: unexpected content`); continue; }
-    if (/(^|\/)_CodeSignature$/.test(rel)) { if (!v.dir) problems.push(`${rel}: unexpected`); continue; }
-    if (/(^|\/)_CodeSignature\/CodeResources$/.test(rel)) { if (!v.data || v.exec || macho(v.data)) problems.push(`${rel}: unexpected`); continue; } // seal list: data, no code
+    if (seals.has(rel)) { if (!v.data || v.exec) problems.push(`${rel}: unexpected`); continue; } // contents checked below
+    if (seals.has(`${rel}/CodeResources`)) { if (!v.dir) problems.push(`${rel}: unexpected`); continue; }
     if (!o) { problems.push(`${rel}: not part of Electron or BEAM Miner`); continue; }
     if (v.dir || o.dir) { if (!v.dir || !o.dir) problems.push(`${rel}: file/folder mismatch`); continue; }
     if (v.link || o.link) { if (v.link !== o.link) problems.push(`${rel}: symlink differs`); continue; }
     if (v.exec !== o.exec) problems.push(`${rel}: executable bit differs`);
     const pl = rel.endsWith('Info.plist') && expectedPlist(rel, o.data, asarHash);
-    if (pl) { if (canon(plist.parse(v.data.toString('utf8'))) !== canon(pl)) problems.push(`${rel}: Info.plist differs from what the build should write`); continue; }
-    if (macho(o.data) || macho(v.data)) { sameMachO(rel, v.data, o.data, ents, problems); continue; }
+    if (pl) {
+      let got = null;
+      try { got = strictPlist(v.data); } catch (err) { problems.push(`${rel}: ${err.message}`); continue; }
+      if (canon(got) !== canon(pl)) problems.push(`${rel}: Info.plist differs from what the build should write`);
+      continue;
+    }
+    if (macho(o.data) || macho(v.data)) {
+      const b = bundles.find(x => x.exe === rel), info = b && files.get(b.info)?.data;
+      let id = new RegExp(`^${path.posix.basename(rel, '.dylib').replace(/[^\w]/g, '\\$&')}(-[0-9a-f]{40})?$`); // loose binaries: name plus their build id
+      if (info) try { id = strictPlist(info).CFBundleIdentifier; } catch { /* reported with the Info.plist */ }
+      const cd = sameMachO(rel, v.data, o.data, ents, { id, info, seal: b?.seal && files.get(b.seal)?.data }, problems);
+      if (Buffer.isBuffer(cd)) { cdhashes.set(rel, cd); if (b) cdhashes.set(b.dir, cd); }
+      continue;
+    }
     if (!v.data.equals(o.data)) problems.push(`${rel}: differs from official Electron`);
+  }
+  for (const b of [...bundles].sort((x, y) => inner(x.dir, y.dir))) {
+    if (!files.get(b.seal)?.data) { problems.push(`${b.seal}: missing`); continue; }
+    checkSeal(b.seal, b.base, files, cdhashes, problems);
   }
   for (const rel of off.keys()) if (!files.has(rel) && rel !== 'Contents/Resources/default_app.asar') problems.push(`${rel}: missing`);
   return problems.map(p => `${label}: ${p}`);
@@ -221,7 +321,7 @@ function appOf(entries) {
 function verifyZip(zip, arch) {
   const label = path.basename(zip);
   try {
-    const { files, rest } = appOf(readZip(zip));
+    const { files, rest } = appOf(readZip(zip, { canonical: true }));
     const bad = [...rest.keys()].map(k => `${label}: ${k} is outside the app`);
     return { bad: bad.concat(verifyApp(label, files, arch)), files };
   } catch (err) { return { bad: [`${label}: ${err.message}`], files: null }; }
@@ -232,18 +332,22 @@ function verifyDmg(dmg, zipFiles, entries) {
   try {
     const { files, rest } = appOf(entries || readDmg(dmg));
     const bad = [];
-    // Volume root: the app, the Applications shortcut, Finder layout data and HFS+'s own empty folders. Nothing runnable.
+    // Volume root: the app, the Applications shortcut, electron-builder's own background, Finder's layout file and HFS+'s
+    // two empty system folders. Nothing else, and nothing runnable.
+    const background = path.join(root, 'node_modules', 'dmg-builder', 'templates', 'background.tiff');
     for (const [k, v] of rest) {
-      if (k === 'Applications') { if (v.link !== '/Applications') bad.push(`${k}: not a link to /Applications`); continue; }
-      if (/^(\.HFS\+ Private Directory Data\r|\0\0\0\0HFS\+ Private Data|\.fseventsd|\.Trashes|\.background)$/.test(k)) { if (!v.dir) bad.push(`${JSON.stringify(k)}: unexpected`); continue; }
-      if (/^(\.DS_Store|\.background\.tiff|\.background\/[\w.-]+|\.VolumeIcon\.icns|\.journal|\.journal_info_block)$/.test(k) && v.data && !v.exec && !macho(v.data)) continue;
-      bad.push(`${JSON.stringify(k)}: unexpected file on the disk image`);
+      const ok = k === 'Applications' ? v.link === '/Applications'
+        : k === '.HFS+ Private Directory Data\r' || k === '\0\0\0\0HFS+ Private Data' ? v.dir
+        : k === '.background.tiff' ? v.data?.equals(fs.readFileSync(background)) && !v.exec
+        : k === '.DS_Store' ? v.data && !v.exec && v.data.length <= 32768 && v.data.toString('latin1', 0, 8) === '\0\0\0\x01Bud1' // icon positions; its bytes change with every build
+        : false;
+      if (!ok) bad.push(`${JSON.stringify(k)}: unexpected on the disk image`);
     }
     if (!zipFiles) bad.push('the zip did not verify, so the dmg cannot be compared');
     else {
       for (const [k, v] of zipFiles) {
         const d = files.get(k);
-        const same = d && (v.dir ? d.dir : v.link ? d.link === v.link : d.data && d.data.equals(v.data) && d.exec === v.exec);
+        const same = d && (d.mode === undefined || d.mode === (v.dir || v.link || v.exec ? 0o755 : 0o644)) && (v.dir ? d.dir : v.link ? d.link === v.link : d.data && d.data.equals(v.data) && d.exec === v.exec);
         if (!same) bad.push(`${k}: differs from the verified zip`);
       }
       for (const k of files.keys()) if (!zipFiles.has(k)) bad.push(`${k}: not in the verified zip`);
@@ -273,4 +377,4 @@ if (require.main === module) {
   if (bad.length) { console.error(`The Mac build does not match official Electron + this checkout:\n  ${bad.slice(0, 40).join('\n  ')}${bad.length > 40 ? `\n  …and ${bad.length - 40} more` : ''}`); process.exit(1); }
   console.log(`Mac build verified (official Electron ${ELECTRON} files, fuses, entitlements, Info.plist, app code, dmgs): ${fs.readdirSync(dir).filter(f => /\.(zip|dmg)$/.test(f)).join(', ')}`);
 }
-module.exports = { verifyFolder, verifyZip, verifyDmg, verifyApp, appOf };
+module.exports = { verifyFolder, verifyZip, verifyDmg, verifyApp, appOf, verifyAsar, fuseWire, expectedFuses, APP_UPDATE_YML };

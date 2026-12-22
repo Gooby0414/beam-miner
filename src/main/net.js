@@ -48,7 +48,9 @@ async function request(url, { purpose, accept = '*/*', timeoutMs = 30000, method
     });
     record({ method, url: clean(current), purpose, action: 'allowed', status: res.status });
     if (method === 'GET' && [301, 302, 303, 307, 308].includes(res.status)) {
-      current = new URL(res.headers.get('location'), current).href;
+      const next = new URL(res.headers.get('location'), current);
+      if (next.origin !== new URL(current).origin) headers = {}; // an API key goes only to the site it was meant for
+      current = next.href;
       continue;
     }
     // API answers are read with a size cap, so a broken or hostile server can't make the app buffer gigabytes.

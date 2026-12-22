@@ -160,7 +160,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     try {
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
       const out = process.platform === 'win32'
-        ? execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe'), ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
+        ? execFileSync(require('./sysdir').sys32('tasklist.exe'), ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
         : execFileSync('/bin/ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' });
       if (/xmrig(\.exe)?\s*"?$|xmrig\.exe|SRBMiner-MULTI\.exe/im.test(out)) process.kill(pid);
     } catch { /* nothing to clean up */ }
@@ -227,17 +227,39 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     api = { port: 40000 + crypto.randomInt(20000), token: crypto.randomBytes(24).toString('hex') };
     const cfgPath = path.join(workDir, 'xmrig-config.json');
     fs.mkdirSync(workDir, { recursive: true });
-    fs.writeFileSync(cfgPath, JSON.stringify(buildConfig({ ...opts, ...api, device, cudaLoader }), null, 2));
     error = null;
     stats = null;
     launchedAt = Date.now();
     try { verify(); } catch (err) { want = false; error = err.message; addLog(`[BEAM] Not started: ${err.message}`); onEvent('stopped'); return; }
-    if (opts.srb) return launchSrb();
+    if (opts.srb) { launchSrb(); return recheck(null); }
+    // Written last, right before XMRig reads it, as a new file (never through a link someone left there).
+    const cfg = buildConfig({ ...opts, ...api, device, cudaLoader });
+    fs.rmSync(cfgPath, { force: true });
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), { flag: 'wx' });
     // The CUDA plugin's own DLLs (nvrtc) sit next to it; Windows only finds them through PATH.
     const env = cudaLoader ? { ...engineEnv(), PATH: `${path.dirname(cudaLoader)};${process.env.PATH}` } : engineEnv();
     child = spawn(exePath, ['--config', cfgPath, '--no-color'], { cwd: path.dirname(exePath), windowsHide: true, env });
     const route = routeFor(opts.coin, device, opts.algo, opts.port);
     attach(`XMRig (pid ${child.pid}) on ${device === 'gpu' ? 'NVIDIA GPU' : `${opts.threads} CPU threads`} (${route.label}) → ${route.name} ${route.url}`);
+    recheck(() => JSON.stringify(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).pools) === JSON.stringify(cfg.pools));
+  }
+
+  /**
+   * 3 s after a launch: the engine files and XMRig's pool login are still what BEAM started it with. Another program that
+   * changed one in the moment between the check and the start gets the miner stopped.
+   * shortcut: a program that also puts the original back within those 3 s isn't noticed; it already runs as this user.
+   */
+  function recheck(loginOk) {
+    const started = child;
+    setTimeout(() => {
+      if (child !== started || !want) return;
+      try {
+        verify();
+        let ok = true;
+        try { ok = !loginOk || loginOk(); } catch { ok = false; }
+        if (!ok) throw new Error('The mining settings file (which holds your payout address) was changed by another program right after BEAM wrote it. Scan this computer for malware before mining again.');
+      } catch (err) { stop(`Stopped: ${err.message}`); }
+    }, 3000).unref();
   }
 
   function launchSrb() {

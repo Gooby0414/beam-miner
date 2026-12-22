@@ -550,8 +550,11 @@ test('account: shared settings and Gemini key follow the newest change, never st
   assert.ok(!('gemini' in applied.at(-1)), 'key untouched by a settings-only change');
   const onDisk = fs.readdirSync(dataDir, { recursive: true }).filter(f => fs.statSync(path.join(dataDir, f)).isFile()).map(f => fs.readFileSync(path.join(dataDir, f), 'utf8')).join('\n');
   assert.ok(!onDisk.includes('SECRET'));
-  // a peer clock 9 minutes ahead must not lock out a later change made on this PC
-  const ahead = Date.now() + 9 * 60e3;
+  // a peer clock that runs ahead must not lock out a later change made on this PC: 9 minutes is ignored, half a minute is beaten
+  const before = a.sharedAt;
+  assert.equal(await send({ from, t: Date.now(), sharedAt: Date.now() + 9 * 60e3, keyAt: 0, shared: { settings: {} } }), 200);
+  assert.equal(a.sharedAt, before);
+  const ahead = Date.now() + 30e3;
   assert.equal(await send({ from, t: Date.now(), sharedAt: ahead, keyAt: 0, shared: { settings: {} } }), 200);
   a.touchShared();
   assert.ok(a.sharedAt > ahead, 'local change beats a future-dated one');
@@ -574,33 +577,59 @@ test('miner: battery pause follows the setting', () => {
   assert.equal(buildConfig({ ...base, onBattery: true })['pause-on-battery'], false);
 });
 
-test('engines: a swapped engine is caught even if its pin file is rewritten', async () => {
+test('engines: only files from the official archive run, whatever the install folder says', async () => {
   const { createEngines } = require('../src/main/engines');
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-eng-'));
-  const engine = { id: 'x', name: 'X', version: '1', exe: 'x.exe', exeSha256: crypto.createHash('sha256').update('official').digest('hex') };
-  const dir = path.join(base, 'engines', 'x', '1');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-eng-')), h = t => crypto.createHash('sha256').update(t).digest('hex');
+  const engine = { id: 'x', name: 'X', version: '1', exe: 'x.exe', files: { 'x.exe': h('official'), 'x.dll': h('plugin'), 'driver.sys': h('driver') } };
+  const dir = path.join(base, 'engines', 'x', '1'), put = (n, t) => fs.writeFileSync(path.join(dir, n), t);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'x.exe'), 'malware');
-  fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ exeSha256: crypto.createHash('sha256').update('malware').digest('hex') }));
-  assert.equal((await createEngines(base, engine).status()).state, 'tampered');
-  fs.writeFileSync(path.join(dir, 'x.exe'), 'official');
-  assert.equal((await createEngines(base, engine).status()).state, 'outdated', 'a pin from before 0.6.5 has no file list: install again');
-  const h = t => crypto.createHash('sha256').update(t).digest('hex');
-  fs.writeFileSync(path.join(dir, 'x.dll'), 'plugin');
-  fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ exeSha256: h('official'), files: { 'x.exe': h('official'), 'x.dll': h('plugin') } }));
   const e = createEngines(base, engine);
-  assert.equal((await e.status()).state, 'ready');
+  const state = async () => (await e.status()).state;
+  put('x.exe', 'official'); put('x.dll', 'plugin');
+  put('installed.json', JSON.stringify({ files: { 'x.exe': h('malware'), 'version.dll': h('planted') } })); // what's written here counts for nothing
+  assert.equal(await state(), 'ready', 'a file antivirus removed (driver.sys) is fine');
   assert.equal(e.verifySync(), true);
-  fs.writeFileSync(path.join(dir, 'config.json'), '{}'); // data files may change (not runnable)
+  put('config.json', '{}'); // data files may change (not runnable)
   assert.equal(e.verifySync(), true);
-  fs.writeFileSync(path.join(dir, 'version.dll'), 'planted'); // DLL hijack beside the engine
-  assert.throws(() => e.verifySync(), /version.dll was added or changed/);
-  fs.rmSync(path.join(dir, 'version.dll'));
-  fs.writeFileSync(path.join(dir, 'x.dll'), 'swapped');
-  assert.throws(() => e.verifySync(), /x.dll was added or changed/);
-  fs.writeFileSync(path.join(dir, 'x.dll'), 'plugin');
-  fs.writeFileSync(path.join(dir, 'x.exe'), 'malware'); // swapped after the last status() check
-  assert.throws(() => e.verifySync(), /changed since it was verified/);
+  // status() sees what verifySync() sees, so pressing Start again really reinstalls
+  for (const [n, t] of [['version.dll', 'planted'], ['x.dll', 'swapped'], ['x.exe', 'malware']]) {
+    const before = fs.existsSync(path.join(dir, n)) ? fs.readFileSync(path.join(dir, n)) : null;
+    put(n, t);
+    assert.throws(() => e.verifySync(), new RegExp(`${n} was added or changed`));
+    assert.equal(await state(), 'tampered', n);
+    if (before) put(n, before); else fs.rmSync(path.join(dir, n));
+  }
+  assert.equal(await state(), 'ready');
+  fs.rmSync(path.join(dir, 'x.exe'));
+  assert.throws(() => e.verifySync(), /couldn't be checked/);
+});
+
+const cudaZip = path.join(__dirname, '..', 'runtime', 'engine-hashes', 'xmrig-cuda-6.22.1-cuda12_9-win64.zip');
+test('engines: reinstalling clears planted files, and a wrong download installs nothing', { skip: (process.platform !== 'win32' || !fs.existsSync(cudaZip)) && 'no engine archive here' }, async () => {
+  const { createEngines, XMRIG_CUDA } = require('../src/main/engines');
+  const net = require('../src/main/net'), real = net.request;
+  const base = fs.mkdtempSync(path.join(__dirname, '..', 'runtime', 'eng-test-')); // the antivirus-excluded folder
+  try {
+    const e = createEngines(base, XMRIG_CUDA), inside = path.join(e.dir, 'xmrig-cuda-6.22.1');
+    net.request = async () => new Response(fs.readFileSync(cudaZip));
+    fs.mkdirSync(inside, { recursive: true });
+    fs.writeFileSync(path.join(inside, 'version.dll'), 'planted');
+    assert.equal((await e.install()).state, 'ready');
+    assert.ok(!fs.existsSync(path.join(inside, 'version.dll')));
+    assert.equal(e.verifySync(), true);
+    net.request = async () => new Response('something else');
+    await assert.rejects(e.install(), /does not match/);
+    assert.equal((await e.status()).state, 'not-installed');
+    assert.deepEqual(fs.readdirSync(path.dirname(e.dir)), [], 'no leftovers');
+  } finally { net.request = real; fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('Windows folder is asked from Windows, and admin scripts use no user-controlled variable', { skip: process.platform !== 'win32' }, () => {
+  const out = require('node:child_process').execFileSync(process.execPath, ['-p', "require('./src/main/sysdir').POWERSHELL"], { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, SystemRoot: 'C:\\evil', windir: 'C:\\evil' } });
+  assert.match(out, /^[A-Z]:\\Windows\\System32\\WindowsPowerShell/i);
+  const s = require('../src/main/engines').hugePagesScript('S-1-5-21-1');
+  assert.ok(!/\$env:(windir|SystemRoot|TEMP)/i.test(s));
+  assert.ok(s.indexOf('PSModulePath') < s.indexOf('Get-Content'));
 });
 
 test('miner: a failed pre-launch check stops instead of running the engine', () => {
@@ -613,4 +642,41 @@ test('miner: a failed pre-launch check stops instead of running the engine', () 
   assert.match(m.status().error, /X changed/);
   assert.equal(m.status().running, false);
   m.stop();
+});
+
+test('miner: stopped if its payout settings are changed right after launch', { skip: process.platform !== 'win32' }, async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-mr-'));
+  const exe = path.join(workDir, 'none.exe'); // never run: a waiting node process stands in for XMRig
+  const cp = require('node:child_process'), realSpawn = cp.spawn;
+  delete require.cache[require.resolve('../src/main/miner')];
+  cp.spawn = () => realSpawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)']);
+  try {
+    const { createMiner: make } = require('../src/main/miner');
+    const start = () => { const m = make({ device: 'cpu', exePath: exe, workDir }); m.start({ address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', worker: 'w', threads: 1 }); return m; };
+    const cfg = path.join(workDir, 'xmrig-config.json');
+    const ok = start();
+    await new Promise(r => setTimeout(r, 3500));
+    assert.equal(ok.status().want, true, 'untouched settings keep running');
+    ok.stop();
+    await new Promise(r => setTimeout(r, 300));
+    const m = start();
+    fs.writeFileSync(cfg, fs.readFileSync(cfg, 'utf8').replace(/bc1q\w+/g, 'bc1qattacker'));
+    await new Promise(r => setTimeout(r, 3500));
+    assert.equal(m.status().want, false);
+    assert.match(m.status().error, /changed by another program/);
+  } finally { cp.spawn = realSpawn; delete require.cache[require.resolve('../src/main/miner')]; }
+});
+
+test('pool workers: made-up names can not crowd out your own PCs', () => {
+  const { topWorkers } = require('../src/main/workers');
+  const fake = Array.from({ length: 500 }, (_, i) => ({ worker: `fake${i}`, hs: 1e12 }));
+  const top = topWorkers([...fake, { worker: 'Laptop', hs: 5 }], ['laptop']);
+  assert.equal(top.length, 24); assert.equal(top[0].worker, 'Laptop');
+});
+
+test('net: a redirect to another site never carries the API key', async () => {
+  const net = require('../src/main/net'), real = globalThis.fetch, seen = [];
+  globalThis.fetch = async (url, o) => { seen.push([new URL(url).hostname, Boolean(o.headers['x-goog-api-key'])]); return seen.length === 1 ? new Response(null, { status: 302, headers: { location: 'https://github.com/x' } }) : new Response('ok'); };
+  try { await net.request('https://generativelanguage.googleapis.com/v1/models', { purpose: 'test', headers: { 'x-goog-api-key': 'k' } }); } finally { globalThis.fetch = real; }
+  assert.deepEqual(seen, [['generativelanguage.googleapis.com', true], ['github.com', false]]);
 });
