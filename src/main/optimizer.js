@@ -78,6 +78,15 @@ function choose(rows, current) {
   return now && ok[0].btcPerDay < now.btcPerDay * SWITCH_MARGIN ? now : ok[0];
 }
 
+/** True if the miner showed a speed in under a quarter of the minutes since the last check: crashing or stuck, not mining. */
+const barelyRan = (good, ticks) => ticks >= 3 && good < ticks / 4;
+
+/** algos without those marked as failing ({ algo: until }), unless that would leave nothing to mine. */
+function withoutFailing(algos, failing, now = Date.now()) {
+  const ok = Object.entries(algos).filter(([a]) => !(failing[a] > now));
+  return ok.length ? Object.fromEntries(ok) : algos;
+}
+
 function createBenchmarks(dataDir, name = 'benchmarks.json') {
   const file = path.join(dataDir, name);
   const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
@@ -100,4 +109,4 @@ function createBenchmarks(dataDir, name = 'benchmarks.json') {
   };
 }
 
-module.exports = { rank, choose, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS, SWITCH_MARGIN };
+module.exports = { rank, choose, barelyRan, withoutFailing, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS, SWITCH_MARGIN };

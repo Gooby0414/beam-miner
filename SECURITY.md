@@ -11,7 +11,7 @@ We aim to reply within 7 days.
 ## Scope
 Most wanted: anything that could start mining without consent, redirect rewards, leak the stored API key, let a web page or engine run code in the app, or make network connections not listed in [docs/TRANSPARENCY.md](docs/TRANSPARENCY.md).
 
-## Current state (v0.6.10), stated honestly
+## Current state (v0.6.11), stated honestly
 - No independent security audit has been done (only AI-agent reviews of 0.6.3 to 0.6.6).
 - Releases are **not Authenticode-signed** (no paid certificate, by owner decision), so Windows SmartScreen warns on first run. Integrity is instead proven by an **Ed25519 signature over SHA256SUMS.txt** (public key: `release-key.pub.pem`), checked by the app before any update installs. The release files are built on the owner's PC (Windows) and on GitHub's Mac runners, and have no GitHub build-provenance attestation.
 - Auto-update only accepts files whose SHA-256 is in a checksum list carrying a valid BEAM signature, downloaded over HTTPS from allowlisted GitHub hosts.

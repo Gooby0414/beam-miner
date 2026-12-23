@@ -2,6 +2,9 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.11 (Windows and macOS): Auto leaves a coin that isn't working
+- Fixed: if an algorithm kept crashing or showed no speed, Auto could stay on it for hours, because it still trusted the old good speed. It now leaves that algorithm out for 3 hours, mines the next best one, and says so.
+
 ## 0.6.10 (Windows and macOS): updates no longer freeze
 - Fixed: on some PCs BEAM Miner froze while starting an update, because Windows checks the new installer first. The update now starts in the background.
 - An update that was cut off before its installer started is tried again the next time you open the app, instead of a day later.

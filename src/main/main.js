@@ -17,7 +17,7 @@ const { createStore } = require('./secrets');
 const net = require('./net');
 const { createUpdater } = require('./updater');
 const { createEngines, XMRIG_CUDA, SRBMINER, hugePagesStatus, requestHugePages } = require('./engines');
-const { rank, choose, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS } = require('./optimizer');
+const { rank, choose, barelyRan, withoutFailing, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS } = require('./optimizer');
 const { createAdvisor, normalize } = require('./ai');
 const { createEarnings } = require('./earnings');
 const { createMiner, coinFor, endLeftovers } = require('./miner');
@@ -483,6 +483,8 @@ function recordStratum(device) {
 // Algorithms never measured here are mined for a few minutes first to measure them.
 const CALIBRATE_MS = 5 * 60 * 1000;
 const RECHECK_MS = 15 * 60 * 1000;
+const FAILING_MS = 3 * 60 * 60 * 1000; // how long an algorithm that barely ran is left out
+const failing = { cpu: {}, gpu: {} };  // { algo: until }
 const ALGOS = { cpu: CPU_ALGOS, gpu: GPU_ALGOS };
 
 async function getJson(url, purpose) {
@@ -512,14 +514,18 @@ async function planDevice(device, current) {
   // costing far more than RandomX gains over CPU yescrypt. So RandomX is only an option when the GPU isn't mining.
   const gpuBusy = device === 'cpu' && Boolean(autoPlans.gpu) && srbReady;
   const skip = excluded(); // algorithms the user (or an applied AI suggestion) took out of the auto-switch
-  const algos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady) && !(gpuBusy && a === 'randomx') && !skip.has(a.toLowerCase())));
+  const usableAlgos = Object.fromEntries(Object.entries(ALGOS[device]).filter(([a, d]) => status[a] && (d.engine !== 'srbminer' || srbReady) && !(gpuBusy && a === 'randomx') && !skip.has(a.toLowerCase())));
+  const algos = withoutFailing(usableAlgos, failing[device]);
   const bench = benchmarks[device].all();
   const ranking = rank(status, bench, algos);
   // Without usable pay data: the usual one, or else the first one that isn't skipped and can run.
   const usual = device === 'gpu' ? 'kawpow' : gpuBusy ? 'yescrypt' : 'randomx';
-  const fallback = [usual, ...Object.keys(ALGOS[device])].find(a => !skip.has(a.toLowerCase()) && (a === 'randomx' || a === 'kawpow' || (srbReady && status[a]?.port)));
+  const fallbacks = [usual, ...Object.keys(ALGOS[device])].filter(a => !skip.has(a.toLowerCase()) && (a === 'randomx' || a === 'kawpow' || (srbReady && status[a]?.port)));
+  const fallback = fallbacks.find(a => !(failing[device][a] > Date.now())) ?? fallbacks[0];
+  const left = Object.keys(usableAlgos).filter(a => !(a in algos));
+  const note = left.length ? ` Leaving out ${left.join(', ')} for now: it barely ran.` : '';
   const toMeasure = Object.keys(algos).find(a => !bench[a] && Number(status[a].workers) >= 5);
-  const pick = (algo, why, calibrating = false) => ({ algo, port: status[algo]?.port ?? (algo === 'kawpow' ? 1325 : null), srb: ALGOS[device][algo].engine === 'srbminer', why, ranking, calibrating });
+  const pick = (algo, why, calibrating = false) => ({ algo, port: status[algo]?.port ?? (algo === 'kawpow' ? 1325 : null), srb: ALGOS[device][algo].engine === 'srbminer', why: why + note, ranking, calibrating });
   if (toMeasure) return pick(toMeasure, `Measuring your ${device.toUpperCase()} on ${toMeasure} for about 5 minutes, so it can be compared with the others.`, true);
   const best = choose(ranking, current);
   if (!best && !fallback) throw new Error('every algorithm it could use right now is on your skip list');
@@ -659,9 +665,13 @@ async function autoTick(device) {
   const m = miners[device]?.status();
   if (!p || !m?.want || p.checking) return;
   const hs = m.stats?.hashrate?.[1];
+  if (!m.paused) { p.ticks = (p.ticks ?? 0) + 1; if (hs > 0) p.good = (p.good ?? 0) + 1; }
   if (Date.now() < p.nextCheckAt) return;
+  const failed = barelyRan(p.good ?? 0, p.ticks ?? 0);
+  if (failed) { failing[device][p.algo] = Date.now() + FAILING_MS; diag(`${device} auto: ${p.algo} barely ran (${p.good ?? 0} of ${p.ticks} minutes), leaving it out for 3 hours`); }
+  p.ticks = p.good = 0;
   // One reading per check (15 min, or the end of a 5-min measurement), so a short slowdown can't drag a benchmark down.
-  if (m.stats?.uptime > 150 && hs > 0) benchmarks[device].record(p.algo, hs);
+  if (!failed && m.stats?.uptime > 150 && hs > 0) benchmarks[device].record(p.algo, hs);
   // Stop, or Stop then Start, while this check runs: it belongs to the old session (and its payout address), so it changes nothing.
   const live = () => { if (autoPlans[device] !== p) throw new Error('mining was stopped or restarted meanwhile'); };
   p.checking = true;

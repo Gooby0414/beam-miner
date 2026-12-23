@@ -251,6 +251,20 @@ test('optimizer: ranks by real 24h pay x this card hashrate, skips dead algos, a
   assert.equal(choose(rank(status, { kawpow: 37.5e6 }), 'evrprogpow').algo, 'kawpow'); // current one no longer measured: take what we have
 });
 
+test('auto-switch: leaves an algorithm that barely runs, however good its old speed was', () => {
+  const { barelyRan, withoutFailing } = require('../src/main/optimizer');
+  // 2026-12-22: evrprogpow showed a speed in 9 of 64 checks, and Auto stayed on it for five hours.
+  assert.equal(barelyRan(2, 15), true);
+  assert.equal(barelyRan(0, 5), true);
+  assert.equal(barelyRan(3, 5), false);  // a 5-minute measurement: the first minutes only load the data
+  assert.equal(barelyRan(12, 15), false);
+  assert.equal(barelyRan(0, 2), false);  // too early to tell
+  const algos = { kawpow: 1, evrprogpow: 2 };
+  assert.deepEqual(withoutFailing(algos, { evrprogpow: 100 }, 50), { kawpow: 1 });
+  assert.deepEqual(withoutFailing(algos, { evrprogpow: 100 }, 101), algos); // tried again later
+  assert.deepEqual(withoutFailing(algos, { evrprogpow: 100, kawpow: 100 }, 50), algos); // never left with nothing
+});
+
 test('SRBMiner args: zpool route for the chosen algo, BTC payout, GPU-only, no MSR tweaks, local API', () => {
   const { buildSrbArgs, poolInfo } = require('../src/main/miner');
   const a = buildSrbArgs({ address: '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', worker: 'pc', algo: 'evrprogpow', port: 1330, logFile: 'x.log' });
