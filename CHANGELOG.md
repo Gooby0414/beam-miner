@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.10 (Windows and macOS): updates no longer freeze
+- Fixed: on some PCs BEAM Miner froze while starting an update, because Windows checks the new installer first. The update now starts in the background.
+- An update that was cut off before its installer started is tried again the next time you open the app, instead of a day later.
+
 ## 0.6.9 (Windows and macOS): leftover miners
 - Fixed: after a graphics driver crash, SRBMiner restarted itself as a new process BEAM Miner didn't know about. Copies could pile up, use a lot of memory, and keep mining (to your own address) after Stop or after the app closed. SRBMiner can no longer restart itself; BEAM Miner does it, one copy at a time.
 - BEAM Miner now ends any leftover miner from its own engines folder when it opens, before each start, on Stop and on close, and checks once a minute while it is open.

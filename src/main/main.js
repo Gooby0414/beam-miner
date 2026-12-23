@@ -787,8 +787,8 @@ app.whenReady().then(() => {
     if ((await updater.check()).status !== 'ready' || updater.needsAdmin()) return; // for all users: the prompt would wait with the app closed
     restartingForUpdate = true;
     diag(`updating to ${updater.status().latest}${anyMining() ? ' (mining resumes after the restart)' : ''}`);
-    setTimeout(() => {
-      try { updater.install(); } catch (err) { restartingForUpdate = false; diag(`update not started: ${err.message}`); } // keep running (and mining)
+    setTimeout(async () => {
+      try { await updater.install(); } catch (err) { restartingForUpdate = false; diag(`update not started: ${err.message}`); } // keep running (and mining)
     }, 5000);
   };
   // At launch nothing is mining yet, so a verified update found right away is applied immediately (restart into the new version).

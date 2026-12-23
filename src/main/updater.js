@@ -77,10 +77,25 @@ function latestInSums(sums, kind, arch = process.arch) {
 const macBundle = () => path.resolve(process.execPath, '..', '..', '..');
 
 /**
+ * Starts a program from another thread and resolves to its process id (or undefined). Windows checks a new 120 MB installer
+ * inside the start call itself, for seconds on some PCs, and on the main thread that froze the app until Windows closed it.
+ */
+function startInWorker(file, args) {
+  const { Worker } = require('node:worker_threads');
+  return new Promise((resolve, reject) => {
+    const w = new Worker(`const { workerData: [file, args], parentPort } = require('node:worker_threads');
+      const child = require('node:child_process').spawn(file, args, { detached: true, stdio: 'ignore' });
+      child.on('error', () => {}); child.unref(); parentPort.postMessage(child.pid);`, { eval: true, workerData: [file, args] });
+    w.once('message', resolve);
+    w.once('error', reject);
+  });
+}
+
+/**
  * @param {string|null} localFolder  Developer channel: a build output folder on this PC (e.g. the repo's dist/).
  *   Builds there must carry the same Ed25519-signed SHA256SUMS as GitHub releases; nothing unsigned installs.
  */
-function createUpdater(app, currentVersion, { localFolder = null } = {}) {
+function createUpdater(app, currentVersion, { localFolder = null, startAside = startInWorker } = {}) {
   const kind = installKind(app);
   let state = { status: 'idle', kind, currentVersion, source: localFolder ? 'local' : 'github' };
   let readyFile = null, readyHash = null;
@@ -196,22 +211,39 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     try { fs.writeFileSync(probe, ''); fs.rmSync(probe); return false; } catch { return true; }
   };
 
-  /** Starts the install. False (with the reason in status) if it couldn't: the app then just keeps running. */
-  function launchInstaller(relaunch) {
-    try { return runInstaller(relaunch); } catch (err) {
-      installing = false; readyFile = null;
-      set({ status: 'error', message: `The update couldn't start: ${err.message}` });
-      return false;
-    }
+  // Starting the install. False (with the reason in status) if it couldn't: the app then just keeps running.
+  function notStarted(err) {
+    installing = false; readyFile = null;
+    set({ status: 'error', message: `The update couldn't start: ${err.message}` });
+    return false;
   }
-  function start(file, args) {
-    const child = spawn(file, args, { detached: true, stdio: 'ignore' });
-    child.on('error', () => {});
-    if (!child.pid) throw new Error(`${path.basename(file)} did not start (antivirus may have blocked it).`);
-    child.unref();
+  function started(file, pid) {
+    // The new version removes this; still here next time = it was tried and didn't install. Written only now: an app closed
+    // before the installer got going has tried nothing, so its next launch may update right away.
+    if (kind === 'setup') fs.writeFileSync(`${readyFile}.failed`, '');
+    if (!pid) throw new Error(`${path.basename(file)} did not start (antivirus may have blocked it).`);
+    return true;
+  }
+  /** While closing: no window is left to freeze, and nothing can be waited for. */
+  function installNow() {
+    try {
+      const cmd = prepareInstall(false);
+      if (!cmd) return false;
+      const child = spawn(...cmd, { detached: true, stdio: 'ignore' });
+      child.on('error', () => {});
+      child.unref();
+      return started(cmd[0], child.pid);
+    } catch (err) { return notStarted(err); }
+  }
+  async function installAside() {
+    try {
+      const cmd = prepareInstall(true);
+      return cmd ? started(cmd[0], await startAside(...cmd)) : false;
+    } catch (err) { return notStarted(err); }
   }
 
-  function runInstaller(relaunch) {
+  /** Checks the verified file once more and returns [program, arguments] to start, or false if there is nothing to install. */
+  function prepareInstall(relaunch) {
     if (installing || state.status !== 'ready' || !readyFile) return false;
     // Check the file again right before running it: it may have been changed on disk since it was verified.
     let now = null;
@@ -238,28 +270,25 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
         '[ "$4" = 1 ] && /usr/bin/open "$3"',
         'exit 0',
       ].join('\n');
-      start('/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0', readyHash]);
       setTimeout(() => { installing = false; }, 310000).unref(); // the script gave up waiting: closing the app later tries again
+      return ['/bin/sh', ['-c', script, 'beam-update', String(process.pid), readyFile, macBundle(), relaunch ? '1' : '0', readyHash]];
     } else if (kind === 'setup') {
       // electron-builder NSIS flags: silent in-place update; --force-run starts the app again afterwards.
       // Run from a new folder with an unpredictable name, checked again there, so the file can't be swapped by path in between.
       if (!relaunch && needsAdmin()) { installing = false; return false; }
-      fs.writeFileSync(`${readyFile}.failed`, ''); // the new version removes it; still here next time = it didn't install
       const exe = path.join(fs.mkdtempSync(path.join(path.dirname(readyFile), 'run-')), path.basename(readyFile));
       fs.copyFileSync(readyFile, exe);
       if (crypto.createHash('sha256').update(fs.readFileSync(exe)).digest('hex') !== readyHash) { fs.rmSync(path.dirname(exe), { recursive: true, force: true }); throw new Error('the file changed while it was copied.'); }
-      start(exe, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])]);
+      return [exe, ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])]];
     } else if (relaunch) {
       // ponytail: the old portable exe is left next to the new one for the user to delete; self-replacing a running exe needs a helper process.
       const target = path.join(process.env.PORTABLE_EXECUTABLE_DIR, path.basename(readyFile));
       if (target !== readyFile) fs.copyFileSync(readyFile, target);
       if (crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== readyHash) { fs.rmSync(target, { force: true }); throw new Error('the file changed while it was copied.'); }
-      start(target, []);
-    } else {
-      installing = false; // portable builds only update on an explicit restart
-      return false;
+      return [target, []];
     }
-    return true;
+    installing = false; // portable builds only update on an explicit restart
+    return false;
   }
 
   /** The bundle can be swapped only from a normal, writable folder (not the read-only copy macOS runs from Downloads or a disk image). */
@@ -273,12 +302,12 @@ function createUpdater(app, currentVersion, { localFolder = null } = {}) {
     check,
     status: () => state,
     /** "Restart and update" button. */
-    install() { if (!launchInstaller(true)) throw new Error(state.status === 'error' ? state.message : 'No verified update is ready.'); app.quit(); },
+    async install() { if (!await installAside()) throw new Error(state.status === 'error' ? state.message : 'No verified update is ready.'); app.quit(); },
     /** True if only the user can start this install (Windows will ask for an administrator). */
     needsAdmin,
     /** Called as the app quits: a verified update installs silently, so the next launch is the new version. */
-    installOnQuit: () => launchInstaller(false),
+    installOnQuit: installNow,
   };
 }
 
-module.exports = { createUpdater, isNewer, parseSums, latestInSums, verifySignature, signedVersion, assetName, REPO, RELEASE_PUBLIC_KEY };
+module.exports = { createUpdater, startInWorker, isNewer, parseSums, latestInSums, verifySignature, signedVersion, assetName, REPO, RELEASE_PUBLIC_KEY };

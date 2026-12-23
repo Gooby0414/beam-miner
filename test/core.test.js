@@ -756,12 +756,39 @@ test('updater: an install that can not start leaves the app running and is not r
   let quits = 0, runs = 0;
   delete require.cache[mod];
   cp.spawn = () => { runs++; return { pid: undefined, on() {}, unref() {} }; }; // nothing is ever run
+  const startAside = async () => { runs++; };
   try {
-    const u = require('../src/main/updater').createUpdater({ isPackaged: true, getPath: () => userData, quit: () => { quits++; } }, '0.0.1', { localFolder: distDir });
+    const u = require('../src/main/updater').createUpdater({ isPackaged: true, getPath: () => userData, quit: () => { quits++; } }, '0.0.1', { localFolder: distDir, startAside });
     assert.equal((await u.check()).status, 'ready', u.status().message);
-    assert.throws(() => u.install(), /did not start/);
+    await assert.rejects(u.install(), /did not start/);
     assert.equal(runs, 1); assert.equal(quits, 0); assert.equal(u.status().status, 'error');
     assert.equal((await u.check()).status, 'available');
     assert.match(u.status().message, /could not be installed automatically/);
   } finally { cp.spawn = realSpawn; delete require.cache[mod]; fs.rmSync(userData, { recursive: true, force: true }); }
+});
+
+test('updater: closed while the installer is still starting, the next launch updates right away', { skip: (process.platform !== 'win32' || !fs.existsSync(path.join(distDir, 'SHA256SUMS.txt.sig'))) && 'no signed build here' }, async () => {
+  const { createUpdater } = require('../src/main/updater');
+  const userData = fs.mkdtempSync(path.join(__dirname, '..', 'runtime', 'upd-test-'));
+  let quits = 0, begun, release;
+  const make = startAside => createUpdater({ isPackaged: true, getPath: () => userData, quit: () => { quits++; } }, '0.0.1', { localFolder: distDir, startAside });
+  try {
+    const frozen = make(() => new Promise(r => { release = r; begun?.(); }));
+    await frozen.check();
+    const waiting = new Promise(r => { begun = r; }), done = frozen.install();
+    await waiting;
+    assert.equal(quits, 0, 'the app stays until the installer runs'); assert.equal(frozen.installOnQuit(), false, 'closing now starts no second installer');
+    let ran; const next = make(async (...cmd) => { ran = cmd; return 1; }); // the next launch
+    assert.equal((await next.check()).status, 'ready', next.status().message);
+    await next.install();
+    assert.match(ran[0], /setup\.exe$/); assert.deepEqual(ran[1], ['/S', '--updated', '--force-run']); assert.equal(quits, 1);
+    assert.equal((await make().check()).status, 'available', 'tried and still the old version: waits a day');
+    release(1); await done.catch(() => {});
+  } finally { fs.rmSync(userData, { recursive: true, force: true }); }
+});
+
+test('updater: a program starts from another thread, and one that can not start says so', async () => {
+  const { startInWorker } = require('../src/main/updater');
+  assert.ok(await startInWorker(process.execPath, ['--version']) > 0);
+  assert.equal(await startInWorker(path.join(__dirname, 'no-such-program'), []), undefined);
 });
