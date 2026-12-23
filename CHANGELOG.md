@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: SemVer.
 
+## 0.6.9 (Windows and macOS): leftover miners
+- Fixed: after a graphics driver crash, SRBMiner restarted itself as a new process BEAM Miner didn't know about. Copies could pile up, use a lot of memory, and keep mining (to your own address) after Stop or after the app closed. SRBMiner can no longer restart itself; BEAM Miner does it, one copy at a time.
+- BEAM Miner now ends any leftover miner from its own engines folder when it opens, before each start, on Stop and on close, and checks once a minute while it is open.
+- A miner that shows no speed for 10 minutes is restarted.
+
 ## 0.6.8 (Windows and macOS): Electron update
 - Updated Electron, the framework the app runs on, from 45.8.0 to 45.8.2, which brings the latest Chromium patches. Nothing else in the app changed.
 

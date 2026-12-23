@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const http = require('node:http');
 
 // ---- Bitcoin address checksums: a one-character typo would otherwise pass and the pools would pay a stranger. ----
@@ -106,7 +106,8 @@ function buildSrbArgs({ device = 'gpu', address, worker, algo, engineAlgo = null
   const only = device === 'gpu' ? ['--disable-cpu', '--disable-gpu-amd', '--disable-gpu-intel']
     : ['--disable-gpu', '--cpu-threads', String(threads), '--cpu-threads-priority', '1']; // 1 = lowest, keeps the PC responsive
   return ['--algorithm', engineAlgo ?? algo, '--pool', r.url, '--wallet', r.user(address, worker), '--password', r.pass(`${worker}-${device}`),
-    ...only, '--disable-msr-tweaks', '--log-file', logFile];
+    // Its watchdog answers a GPU driver crash by starting a second copy of itself that BEAM can't see or stop. BEAM does the restarting.
+    ...only, '--disable-msr-tweaks', '--disable-worker-watchdog', '--log-file', logFile];
 }
 
 /** device 'cpu': RandomX on `threads` CPU threads. device 'gpu': KawPow on NVIDIA through the CUDA plugin at `cudaLoader`. */
@@ -137,8 +138,29 @@ function buildConfig({ device = 'cpu', address, worker, threads, cudaLoader, por
   };
 }
 
-/** verify(): throws if an engine file changed; run right before every launch, so a file swapped after the last check never runs. */
-function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = null, workDir, onEvent = () => {}, verify = () => {} }) {
+/**
+ * Windows: ends every miner running from BEAM's own engines folder except the process ids in `keep`, and returns how many.
+ * A miner that restarted itself has a new process id, so it can only be found by where its program file is.
+ * With `done` it runs in the background and calls done(count); then a miner under 30 s old is left alone, as it may have just been started.
+ */
+function endLeftovers(enginesDir, keep = [], done = null) {
+  if (process.platform !== 'win32') return 0;
+  const script = `$dir = $env:BEAM_ENGINES.TrimEnd('\\') + '\\'; $keep = @($env:BEAM_KEEP -split ','); $before = (Get-Date).AddSeconds(-[int]$env:BEAM_AGE); $n = 0
+Get-CimInstance Win32_Process -Filter "Name='SRBMiner-MULTI.exe' OR Name='xmrig.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, 'OrdinalIgnoreCase') -and $_.CreationDate -le $before -and $keep -notcontains [string]$_.ProcessId } |
+  ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop; $n++ } catch { } }
+$n`;
+  const args = ['-NoProfile', '-NonInteractive', '-Command', script];
+  const opts = { encoding: 'utf8', windowsHide: true, timeout: 15000, env: { ...process.env, BEAM_ENGINES: enginesDir, BEAM_KEEP: keep.filter(Boolean).join(','), BEAM_AGE: done ? '30' : '0' } };
+  const { POWERSHELL } = require('./sysdir');
+  if (done) { execFile(POWERSHELL, args, opts, (err, out) => done(Number(out) || 0)); return 0; }
+  try { return Number(execFileSync(POWERSHELL, args, opts)) || 0; } catch { return 0; }
+}
+
+const STUCK_MS = 10 * 60 * 1000; // long enough for SRBMiner's first tuning run
+
+/** verify(): throws if an engine file changed; run right before every launch, so a file swapped after the last check never runs.
+ * cleanUp(): ends leftover miners, also before every launch, so there is never more than one per device. */
+function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = null, workDir, onEvent = () => {}, verify = () => {}, cleanUp = () => {}, stuckMs = STUCK_MS }) {
   let child = null;
   let want = false;      // user asked for mining to run
   let opts = null;
@@ -149,6 +171,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   let restarts = [];
   let pollTimer = null;
   let launchedAt = 0;
+  let workedAt = 0;      // last time SRBMiner reported a speed above zero
   let batteryPaused = false;
   const log = [];
   const pidFile = path.join(workDir, 'xmrig.pid');
@@ -173,7 +196,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
 
   async function poll() {
     if (!api) return;
-    if (opts.srb) return pollSrbLog();
+    if (opts.srb) { pollSrbLog(); return endIfStuck(); }
     try {
       // node:http with no keep-alive: fetch() reused sockets XMRig had closed, and stats froze.
       const j = await new Promise((resolve, reject) => {
@@ -204,12 +227,21 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
   }
 
   const UNIT = { '': 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12 };
+  /** With its own watchdog off, a hung SRBMiner stays at 0 H/s: end it, and the exit handler starts a new one. */
+  function endIfStuck() {
+    if (!child || Date.now() - Math.max(launchedAt, workedAt) < stuckMs) return;
+    addLog(`[BEAM] No speed for ${Math.round(stuckMs / 60000)} minutes, restarting the miner`);
+    workedAt = Date.now(); // once per hang
+    child.kill();
+  }
+
   /** SRBMiner's log file (not its console) has "Total: 47.64 kH/s [P:222.3W ... A:25 R:0 HW:0]" every 30 s. */
   function pollSrbLog() {
-    let tail;
+    let tail, writtenAt;
     try {
       const fd = fs.openSync(srbLog(), 'r');
-      const size = fs.fstatSync(fd).size;
+      const { size, mtimeMs } = fs.fstatSync(fd);
+      writtenAt = mtimeMs;
       const buf = Buffer.alloc(Math.min(16384, size));
       fs.readSync(fd, buf, 0, buf.length, size - buf.length);
       fs.closeSync(fd);
@@ -219,6 +251,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     const last = totals.at(-1);
     if (!last) return;
     const hs = Number(last[1]) * UNIT[last[2]];
+    if (hs > 0 && writtenAt > launchedAt) workedAt = Math.max(workedAt, writtenAt); // a hung miner stops writing
     const recent = totals.slice(-2).map(m => Number(m[1]) * UNIT[m[2]]); // two readings ~ 1 min average
     const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
     stats = { hashrate: [hs, avg, avg], highest: null, sharesGood: Number(last[3]), sharesTotal: Number(last[3]) + Number(last[4]),
@@ -234,7 +267,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
     error = null;
     stats = null;
     launchedAt = Date.now();
-    try { verify(); startEngine(cfgPath); } catch (err) { notStarted(err); }
+    try { cleanUp(); verify(); startEngine(cfgPath); } catch (err) { notStarted(err); }
   }
 
   /** It never ran: say so and stop, instead of showing "mining" with nothing behind it. */
@@ -363,6 +396,7 @@ function createMiner({ device = 'cpu', exePath, cudaLoader = null, srbExePath = 
 
   return {
     start, stop, killStray,
+    pid: () => child?.pid ?? null,
     status: () => ({ running: Boolean(child) || want, want, startedAt, stats, error, paused: batteryPaused || stats?.paused ? (batteryPaused ? 'battery' : 'paused') : null, threads: opts?.threads ?? null, algo: opts?.algo ?? null, engine: opts?.srb ? 'SRBMiner-MULTI' : 'XMRig',
       pool: opts ? poolInfo(opts.coin, device, opts.algo, opts.port) : null, log: log.slice(-80) }),
   };
@@ -373,4 +407,4 @@ function poolInfo(coin, device = 'cpu', algo = null, port = null) {
   return { coin, name, url, tlsUrl, algorithm: label, fee, payout, dashboard, source };
 }
 
-module.exports = { validBtc, createMiner, buildConfig, buildSrbArgs, routeFor, coinFor, poolInfo, POOLS };
+module.exports = { endLeftovers, validBtc, createMiner, buildConfig, buildSrbArgs, routeFor, coinFor, poolInfo, POOLS };

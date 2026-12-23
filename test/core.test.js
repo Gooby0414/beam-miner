@@ -258,7 +258,7 @@ test('SRBMiner args: zpool route for the chosen algo, BTC payout, GPU-only, no M
   assert.equal(arg('--pool'), 'evrprogpow.na.mine.zpool.ca:1330');
   assert.equal(arg('--wallet'), '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa');
   assert.match(arg('--password'), /^c=BTC,ID=pc-gpu$/);
-  for (const f of ['--disable-cpu', '--disable-msr-tweaks']) assert.ok(a.includes(f), f);
+  for (const f of ['--disable-cpu', '--disable-msr-tweaks', '--disable-worker-watchdog']) assert.ok(a.includes(f), f);
   assert.ok(!a.includes('--api-enable'), 'SRBMiner API listens on all interfaces; must stay off');
   assert.equal(poolInfo('BTC', 'gpu', 'evrprogpow', 1330).url, 'evrprogpow.na.mine.zpool.ca:1330');
   assert.equal(poolInfo('XMR', 'gpu', 'evrprogpow', 1330).url, require('../src/main/miner').POOLS.XMR.gpu.url); // XMR never rerouted
@@ -691,6 +691,40 @@ test('config: a byte order mark is fine, and a damaged file is reported', () => 
   fs.writeFileSync(file, '{oops');
   config.load(file, f => { bad = f; });
   assert.ok(fs.existsSync(bad));
+});
+
+test('miner: leftovers in the engines folder are ended, the running one and other folders are not', { skip: process.platform !== 'win32' }, async () => {
+  const { endLeftovers } = require('../src/main/miner'), { spawn } = require('node:child_process');
+  const root = fs.mkdtempSync(path.join(__dirname, '..', 'runtime', 'left-test-')); // harmless copies of ping.exe with the miner's name
+  const run = dir => { fs.mkdirSync(path.join(root, dir), { recursive: true }); const exe = path.join(root, dir, 'SRBMiner-MULTI.exe'); fs.copyFileSync('C:\\Windows\\System32\\PING.EXE', exe);
+    const c = spawn(exe, ['-n', '60', '127.0.0.1'], { windowsHide: true, stdio: 'ignore' }); c.gone = new Promise(r => c.on('exit', () => r(true))); return c; };
+  const alive = c => Promise.race([c.gone.then(() => false), new Promise(r => setTimeout(() => r(true), 500))]);
+  const [stray, stray2, kept, other] = [run('engines'), run('engines/b'), run('engines/c'), run('engines-other')];
+  try {
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(await new Promise(r => endLeftovers(path.join(root, 'engines'), [], r)), 0, 'the background check leaves a just started miner alone');
+    assert.equal(endLeftovers(path.join(root, 'engines'), [kept.pid, null]), 2);
+    assert.deepEqual(await Promise.all([stray, stray2, kept, other].map(alive)), [false, false, true, true]);
+  } finally { for (const c of [stray, stray2, kept, other]) c.kill(); await Promise.all([stray, stray2, kept, other].map(c => c.gone)); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});
+
+test('miner: a hung SRBMiner is ended after a while without speed, a working one is not', async () => {
+  const cp = require('node:child_process'), realSpawn = cp.spawn, mod = require.resolve('../src/main/miner');
+  delete require.cache[mod];
+  cp.spawn = () => realSpawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)']);
+  let feed;
+  try {
+    const { createMiner: make } = require('../src/main/miner'); let cleaned = 0;
+    const start = () => { const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beam-hang-')), m = make({ device: 'gpu', exePath: 'x', srbExePath: 'x', workDir, stuckMs: 6500, cleanUp: () => { cleaned++; } });
+      m.start({ address: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', worker: 'w', algo: 'yescrypt', port: 1, srb: true }); return { m, workDir }; };
+    const hung = start(), fine = start();
+    assert.equal(cleaned, 2, 'leftovers are cleared before every launch');
+    feed = setInterval(() => fs.writeFileSync(path.join(fine.workDir, 'srbminer.log'), 'Total: 47.64 kH/s [P:222.3W A:25 R:0 HW:0]\n'), 1000);
+    await new Promise(r => setTimeout(r, 11500));
+    assert.ok(hung.m.status().log.some(l => /No speed/.test(l))); assert.equal(hung.m.pid(), null, 'ended, waiting to restart');
+    assert.ok(!fine.m.status().log.some(l => /No speed/.test(l))); assert.ok(fine.m.pid());
+    hung.m.stop(); fine.m.stop();
+  } finally { clearInterval(feed); cp.spawn = realSpawn; delete require.cache[mod]; }
 });
 
 test('miner: an engine that can not start says so and stops', async () => {

@@ -20,7 +20,7 @@ const { createEngines, XMRIG_CUDA, SRBMINER, hugePagesStatus, requestHugePages }
 const { rank, choose, createBenchmarks, randomxEntry, GPU_ALGOS, CPU_ALGOS } = require('./optimizer');
 const { createAdvisor, normalize } = require('./ai');
 const { createEarnings } = require('./earnings');
-const { createMiner, coinFor } = require('./miner');
+const { createMiner, coinFor, endLeftovers } = require('./miner');
 const os = require('node:os');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const crypto = require('node:crypto');
@@ -111,7 +111,11 @@ function safeFolder(p) {
 }
 const anyMining = () => Boolean(miners.cpu?.status().want || miners.gpu?.status().want);
 let stops = 0, restartTimer = null; // stops: how often mining was stopped, so a start still under way notices
-const stopAll = reason => { stops++; clearTimeout(restartTimer); autoPlans.cpu = autoPlans.gpu = null; miners.cpu?.stop(reason); miners.gpu?.stop(reason); };
+const stopAll = reason => { stops++; clearTimeout(restartTimer); autoPlans.cpu = autoPlans.gpu = null; miners.cpu?.stop(reason); miners.gpu?.stop(reason); cleanUp([]); };
+/** Ends miners from BEAM's engines folder that BEAM lost track of; the ones it is running now are kept unless told otherwise. */
+const ownPids = () => [miners.cpu?.pid(), miners.gpu?.pid()];
+const cleanedUp = n => { if (n) diag(`ended ${n} leftover miner process${n > 1 ? 'es' : ''}`); };
+const cleanUp = (keep = ownPids()) => cleanedUp(endLeftovers(path.join(runtimeDir(), 'engines'), keep));
 let sleepBlock = null;
 let restartingForUpdate = false;
 // Plain-text diagnostics (no payout addresses, no keys; it does name your PCs and their home-network addresses): why the app started, updated or stopped. Lives next to settings.json.
@@ -450,7 +454,7 @@ async function startMining({ address, worker, useCpu, useGpu }) {
   const threads = Math.min(settings.limits.cpuThreads ?? recommendedLimits.cpuThreads, hw.cpu.threads || 1); // never more threads than the CPU has
   const run = (device, extra) => {
     if (miners[device]?.status().want) miners[device].stop(); // never two on one device
-    miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, verify: verifyFor(device, false), ...extra });
+    miners[device] = createMiner({ device, exePath: eng.exePath, workDir: path.join(runtimeDir(), 'mining', device), onEvent: miningChanged, verify: verifyFor(device, false), cleanUp, ...extra });
     miners[device].start({ address, worker, threads, onBattery: settings.mining.onBattery });
     recordStratum(device);
   };
@@ -546,7 +550,7 @@ async function launchAuto(device, plan, ctx, live) {
   live();
   if (miners[device]?.status().want) miners[device].stop(); // never two on one device
   miners[device] = createMiner({ device, exePath: ctx.xmrigExe, cudaLoader: device === 'gpu' ? ctx.cudaLoader : null, srbExePath,
-    workDir: path.join(runtimeDir(), 'mining', `${device}-${plan.algo}`), onEvent: miningChanged, verify: verifyFor(device, plan.srb) });
+    workDir: path.join(runtimeDir(), 'mining', `${device}-${plan.algo}`), onEvent: miningChanged, verify: verifyFor(device, plan.srb), cleanUp });
   // RandomX on the CPU is the classic XMRig route (unMineable): no algo override.
   const algo = device === 'cpu' && plan.algo === 'randomx' ? null : plan.algo;
   miners[device].start({ address: ctx.address, worker: ctx.worker, threads: ctx.threads, algo, engineAlgo: ALGOS[device][plan.algo].engineAlgo, port: plan.port, srb: plan.srb, onBattery: settings.mining.onBattery });
@@ -737,7 +741,7 @@ app.whenReady().then(() => {
       .then(() => diag('resumed mining (it was running when the app last closed)'))
       .catch(err => diag(`resume failed: ${err.message}`)), 3000);
   }
-  setInterval(() => { autoTick('cpu'); autoTick('gpu'); }, 60 * 1000);
+  setInterval(() => { autoTick('cpu'); autoTick('gpu'); endLeftovers(path.join(runtimeDir(), 'engines'), ownPids(), cleanedUp); }, 60 * 1000);
   setInterval(async () => {
     try {
       const s = historySample();
@@ -764,6 +768,7 @@ app.whenReady().then(() => {
     } catch (err) { diag(`SRBMiner install failed: ${err.message}`); }
   }, 20000);
   for (const d of ['mining', 'mining/cpu', 'mining/gpu', ...Object.keys(GPU_ALGOS).map(a => `mining/gpu-${a}`), ...Object.keys(CPU_ALGOS).map(a => `mining/cpu-${a}`)]) createMiner({ exePath: null, workDir: path.join(runtimeDir(), d) }).killStray(); // XMRig left over from a crash
+  cleanUp(); // and any miner that restarted itself, which has another process id
   // Temperature guard: stop CPU or GPU mining above the user's limits (CPU only where Windows reports its temperature).
   setInterval(async () => {
     if (!anyMining()) return;
