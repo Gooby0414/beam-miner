@@ -20,7 +20,7 @@
     "release:github": "node scripts/release-github.js"
   },
   "dependencies": {
-    "systeminformation": "6.0.2"
+    "systeminformation": "6.2.0"
   },
   "devDependencies": {
     "electron": "45.8.2",
